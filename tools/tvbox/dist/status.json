@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-28T02:04:00+00:00",
+  "updated": "2026-11-29T00:44:19+00:00",
   "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
   "probe_state": "present",
   "upstreams": [
@@ -8,8 +8,8 @@
       "url": "https://raw.githubusercontent.com/TVboxorg/TVbox/main/dist/official.json",
       "kind": "config",
       "ok": true,
-      "bytes": 75593,
-      "sha256": "dd069387de08",
+      "bytes": 75653,
+      "sha256": "886db7727dfd",
       "items": 160,
       "added": 160
     },
