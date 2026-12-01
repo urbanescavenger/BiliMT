@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0-alpha.8](#v400-alpha8)
 - [v4.0.0-alpha.7](#v400-alpha7)
 - [v4.0.0-alpha.6](#v400-alpha6)
 - [v4.0.0-alpha.5](#v400-alpha5)
@@ -432,6 +433,26 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.0-alpha.8
+
+**B站首页分区恢复：分区/轮播图请求补 buvid cookie，修复全部空白（P11-346）**
+
+### 现象
+
+首页所有 B 站分区 tab(动画/音乐/游戏……)切进去全是空白，推荐位正常。
+
+### 根因
+
+`region/feed/rcmd` 无 WBI 签名，B 站按 buvid 风控：请求缺 buvid3/buvid4 时直接返回
+**HTTP 412 风控页(HTML)**，app 解析失败后被 `catch` 静默吞掉 → 空列表。分区从 2026-06-28 起
+单点依赖该接口（同期删除了 dynamic/region 兜底，该接口现已 -404 下线），推荐位走 WBI 签名不受影响。
+
+### 修复
+
+- 分区 feed 与分区轮播图请求统一带 buvid3/buvid4（+ Referer/Origin/UA，沿用直播/空间接口同款
+  `SpaceHttpSupport.ensureBuvidCookies`）；未登录也正常发出（buvid 匿名实测 200，分区为公开内容）。
+- 失败不再静默：`BiliMT:Home` 日志输出 tid/page/异常原因；成功输出 `region feed rcmd tid=.. -> N items`。
 
 ## v4.0.0-alpha.7
 
