@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-02T15:42:40+00:00",
+  "updated": "2026-12-03T20:14:32+00:00",
   "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
   "probe_state": "present",
   "upstreams": [
@@ -8,8 +8,8 @@
       "url": "https://raw.githubusercontent.com/TVboxorg/TVbox/main/dist/official.json",
       "kind": "config",
       "ok": true,
-      "bytes": 75689,
-      "sha256": "044f9e9ae800",
+      "bytes": 74266,
+      "sha256": "7e173b3e066d",
       "items": 160,
       "added": 160
     },
@@ -21,7 +21,7 @@
       "bytes": 627206,
       "sha256": "5e79c252fb48",
       "items": 1630,
-      "added": 1592,
+      "added": 1593,
       "adult_removed": 26
     },
     {
@@ -36,7 +36,7 @@
     }
   ],
   "totals": {
-    "sites": 1761,
+    "sites": 1762,
     "parses": 204,
     "blacklisted_removed": 5,
     "adult_removed": 26,
