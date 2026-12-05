@@ -2,6 +2,7 @@ package com.kirin.mt.core.network
 
 import android.util.Log
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -39,12 +40,20 @@ internal object YoutubeNetDiag {
         Log.w(Tag, "dns fail $hostname (${System.currentTimeMillis() - startedAt}ms): ${e.message}")
         throw e
       }
+      // P11-347:IPv4 优先(2026-12-05 真机 `logs_live_20261205_120429.log`)。
+      // 现象:YouTube 全链(NewPipe visionOS/GAPIS、WEB /player)LOGIN_REQUIRED "not a bot",
+      // 但同一 VPS 节点 IPv4 匿名实测 status=OK、IPv6 出口 `2a10:480:1::107c` 则 watch 页就带
+      // bot 文本 —— 被标的是**源 IPv6 地址**,不是会话 cookie/visitor。Android 默认 IPv6 优先且
+      // IPv6 能正常建连,OkHttp 不会失败切换到 IPv4,于是换任何开 IPv6 的节点都继续撞。
+      // 稳定排序把 IPv4 放前(IPv6 保留兜底,IPv6-only 网络仍可用),覆盖 InnerTube/NewPipe/
+      // SABR 媒体/Piped/n 解密等所有走 youtubeHttpClient 的请求。
+      val ordered = addresses.sortedBy { if (it is Inet4Address) 0 else 1 }
       Log.i(
         Tag,
-        "dns $hostname -> ${addresses.joinToString(",") { it.hostAddress }} " +
-          "(${System.currentTimeMillis() - startedAt}ms)",
+        "dns $hostname -> ${ordered.joinToString(",") { it.hostAddress }} " +
+          "(${System.currentTimeMillis() - startedAt}ms, ipv4-first)",
       )
-      return addresses
+      return ordered
     }
   }
 

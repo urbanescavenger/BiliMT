@@ -136,3 +136,22 @@ watch 页匿名加载（两台）：`playabilityStatus=OK`、`playableInEmbed=tr
 | E | TVHTML5_SIMPLY_PLAYER / TVHTML5_SIMPLY | ❌ 匿名无门：前者 400 枚举无效、后者 404 不存在——与 Morphe 方案自洽（**TVSimply 必须配 poToken**）；带 token 形态留后续（需 BotGuard WebView，服务器铸不了） |
 
 **下一步**：①两条直链臂已进 P11-342 真机待验（清单剩第 4 条 URL 过期）；②VISIONOS 直链臂**已接入为独立第 5 档**（`buildPlaybackInfoFromDirect` 参数化 client/useGapis，`postJson` 增 `useGapis` 开关切 GAPIS base；与 IOS 档分开手动选，用户定夺）；③LibreTube 式 poToken 复用缓存跟进；④TVSimply+poToken 需设备侧 BotGuard，暂缓；⑤直链带宽自适应升降（全阶梯 MPD+起播锁档+降档可升回+UI 显示 active 档）列为 v2 议题，用户指示当前先不动。
+
+---
+
+## 8. 2026-12-05 复盘：IPv6 出口被标 bot（不是全局封禁，也不是会话被标）
+
+**现场**：`logs_live_20261205_120429.log`（VPS 节点）。11:26:53 VISIONOS 直链、11:27:14 NewPipe `getInfo`（GAPIS）、11:54:11 兜底 NewPipe、11:54:12 WEB `/player` 全部 `LOGIN_REQUIRED: Sign in to confirm you're not a bot`。日志中所有 YouTube 连接都是 IPv6（`connect www.youtube.com -> 2001:4860:...`），源地址为 VPS 的 `2a10:480:1::107c`。
+
+**对照实测**（同一台 VPS、同一视频 `OQdzh8vWC0g`、同一 visionOS 请求形状、fresh watch 页会话）：
+
+| 出口 | watch 页 bot 文本 | VISIONOS GAPIS `/player` |
+|---|---|---|
+| IPv4 `45.8.115.187` | 无 | `status=OK`，adaptive=22、全直链 |
+| IPv6 `2a10:480:1::107c` | **有** | `LOGIN_REQUIRED`，af=0 |
+
+再用日志里 app 实际复用的 `VISITOR_INFO1_LIVE` cookie 在 IPv4 下复测仍 `status=OK` ⇒ **被标的是源 IPv6 地址，不是 visitor/cookie**。这也解释了「换几个节点都一样」：只要节点/代理开 IPv6，Android 优先 IPv6 且能正常建连，OkHttp 不会切到 IPv4。
+
+**修复（P11-347）**：`YoutubeNetDiag.dns.lookup()` 稳定排序 IPv4 优先、IPv6 保留兜底，覆盖所有走 `youtubeHttpClient` 的请求（InnerTube/NewPipe/SABR 媒体/Piped/n 解密）。WebView（WEB-SABR last resort）不受 OkHttp DNS 控制，仍走系统 IPv6，但主链恢复后不在关键路径。
+
+**结论**：这类 `LOGIN_REQUIRED` 先按出口族排查（IPv4/IPv6 各打一次），不要先怀疑客户端版本或上游修复；yt-dlp/FreeTube/LibreTube 当期均无针对性修复（FreeTube 明示只能换干净 IP）。
