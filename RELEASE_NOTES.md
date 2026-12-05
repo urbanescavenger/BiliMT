@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0-alpha.9](#v400-alpha9)
 - [v4.0.0-alpha.8](#v400-alpha8)
 - [v4.0.0-alpha.7](#v400-alpha7)
 - [v4.0.0-alpha.6](#v400-alpha6)
@@ -433,6 +434,39 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.0-alpha.9
+
+**YouTube 播放：OkHttp DNS 改为 IPv4 优先，规避 IPv6 出口被 Google 判 bot（P11-347）**
+
+### 现象
+
+2026-12-05 真机日志（`logs_live_20261205_120429.log`）：YouTube 播放全链失败，
+VISIONOS 直链、NewPipe getInfo、DASH 兜底、WEB `/player` 全部返回
+`LOGIN_REQUIRED: Sign in to confirm you're not a bot`。
+
+### 根因
+
+同一节点、同一视频对照实测：IPv4 出口匿名 `status=OK`（VISIONOS 22 条直链，4K 实拉 HTTP 206），
+IPv6 出口 watch 页即带 bot 文本、`/player` 返回 `LOGIN_REQUIRED`。被标的是**出口地址/节点**，
+不是客户端版本，也不是会话 cookie（用日志里 app 实际复用的 `VISITOR_INFO1_LIVE` 在 IPv4 复测仍 OK）。
+Android/OkHttp 默认 IPv6 优先且 IPv6 能正常建连，不会自动切到 IPv4，于是整条链都撞在被标地址上。
+
+后续 TV 真机日志进一步确认：链式代理场景下，最终出口节点才是被标对象；app 侧只能控制本机这一段，
+链式出口需要在对应节点或路由上另行强制 IPv4。
+
+### 修复
+
+- `YoutubeNetDiag.dns.lookup()`：对 DNS 结果稳定排序，**IPv4 地址优先**，IPv6 保留兜底
+  （IPv6-only 网络仍可用）。覆盖 InnerTube、NewPipe、SABR 媒体、Piped、n 解密等所有
+  `youtubeHttpClient` 请求。
+- DNS 日志追加 `ipv4-first` 标记，便于真机确认排序生效。
+
+### 验证
+
+- 云编译 `47477830851`（commit `3000dc67`）通过。
+- 真机日志应出现 `dns <host> -> <IPv4 在前> (... ipv4-first)`，且不再出现
+  `LOGIN_REQUIRED: Sign in to confirm you're not a bot`。
 
 ## v4.0.0-alpha.8
 

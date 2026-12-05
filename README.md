@@ -155,6 +155,7 @@ BiliMT 内置红果短剧源，移动端与 TV 共用：
 | v4.0.0-alpha.6 | **YouTube 直链档定稿：visionOS 全阶梯 ABR + IOS 档删除**（P11-342 收口）。visionOS 档全阶梯入 MPD、起播锁意图档后 HeightAware 自由爬档；IOS/ANDROID_VR 改需 GVS token（社区实锤），IOS 档删除、优先级回 4 档；`itagOf` 兼容合成 MPD 的 `0_135` 形态；直链 403 停用自动重载保取证。 |
 | v4.0.0-alpha.8 | **B站首页分区恢复：分区/轮播图请求补 buvid cookie，修复全分区空白**（P11-346）。`region/feed/rcmd` 无 WBI 签名，B 站按 buvid 风控，缺 buvid3/4 直接回 HTTP 412 风控页，旧代码静默吞掉导致所有分区恒空；现分区 feed/banner 统一带 buvid（`ensureBuvidCookies`，匿名可用），失败打 `BiliMT:Home` 日志不再静默。 |
 | v4.0.0-alpha.7 | **红果播放全线修复（播放/分集双故障）**（P11-344/345）。①「播放设备注册失败」：根因为本机 DNS 黑洞字节系 applog 域名（非 App 缺陷），修复后设备注册恢复，upload 恢复持久化；②空响应（HTTP 200 空 body）根治——移植上游 0.16.12–0.16.17：主取流切官方现行协议 `reading.snssdk.com/novel/player/multi_video_model/preload/v1`、Medusa v5 device envelope 补齐（14/38→全量）、空响应自动回退 v5 签名 GET video_tab、RemoteVideo CDN 故障切备源、失败日志带 stage/档位诊断；③**分集目录改走 App 接口** `reading/bookapi/directory/all_items/v/`（网页 vid_list 自 2026-11-27 起只剩 3 个预览密文 id，数字分集目录须由 App 接口返回）——修复「分集数据异常」全系列不可播。另：TVBox 切线路/切源无效修复（同址线路折叠+同源短路，P11-343）；TVBox 社区源 recommended 终态收敛至 7 站（成人源过滤+人工判定）。 |
+| v4.0.0-alpha.9 | **YouTube 播放：OkHttp DNS 改为 IPv4 优先**（P11-347）。2026-12-05 真机确认出口地址被 Google 判 bot 时全链 `LOGIN_REQUIRED`；DNS 结果稳定排序 IPv4 优先、IPv6 保留兜底，覆盖 InnerTube/NewPipe/SABR/Piped/n 解密全部 OkHttp 请求；日志加 `ipv4-first` 标记。链式代理最终出口仍需在对应节点/路由强制 IPv4。 |
 
 ### v3.1.3
 

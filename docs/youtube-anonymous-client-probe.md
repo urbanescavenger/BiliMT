@@ -155,3 +155,5 @@ watch 页匿名加载（两台）：`playabilityStatus=OK`、`playableInEmbed=tr
 **修复（P11-347）**：`YoutubeNetDiag.dns.lookup()` 稳定排序 IPv4 优先、IPv6 保留兜底，覆盖所有走 `youtubeHttpClient` 的请求（InnerTube/NewPipe/SABR 媒体/Piped/n 解密）。WebView（WEB-SABR last resort）不受 OkHttp DNS 控制，仍走系统 IPv6，但主链恢复后不在关键路径。
 
 **结论**：这类 `LOGIN_REQUIRED` 先按出口族排查（IPv4/IPv6 各打一次），不要先怀疑客户端版本或上游修复；yt-dlp/FreeTube/LibreTube 当期均无针对性修复（FreeTube 明示只能换干净 IP）。
+
+**后续（2026-12-05 12:23，TV dev.r2401）**：链式代理场景下，TV 本地 DNS 被污染成 `174.132.167.252` / `2001::1` / `31.13.67.41` 等假地址，app 的连接由本机代理按 SNI 转发；最终出口是链式代理的下游节点（本次链路 `oracle` → `rk.19961226.xyz`，该机只有公网 IPv6）。同一 VPS 的 IPv4 对 4 个视频（含 TV 失败的 3 个）全部 `status=OK`，而 RAK `107.148.76.33` 出口对其中 3 个 `LOGIN_REQUIRED`、只 `dQw4w9WgXcQ` 正常。⇒ 被标对象是**链路最终出口 IP/地址族**；app 侧 IPv4 优先只覆盖本机直连这一段，链式出口需在出口节点或路由上强制 IPv4（Xray VLESS 出站 `domainStrategy: UseIPv4`，freedom 出站 `streamSettings.sockopt.domainStrategy: UseIPv4`）或换干净出口。
