@@ -200,6 +200,7 @@
     <string name="settings_about_library_opencc4j">Conversão de texto entre simplificado e tradicional.</string>
     <string name="settings_about_library_liquid_glass">Efeito de vidro líquido no Android 13+.</string>
     <string name="settings_about_library_zxing">Geração de códigos QR do endereço do projeto e do início de sessão.</string>
+    <string name="settings_about_library_sponsorblock">Segmentos comunitários do assistente de salto (versão comunitária não oficial).</string>
     <string name="settings_playback_section">Definições de reprodução</string>
     <string name="settings_playback_quality_title">Qualidade de imagem padrão</string>
     <string name="settings_playback_quality_description">Ao entrar na reprodução, pede-se primeiro esta qualidade; a qualidade realmente disponível é decidida pelas permissões da conta e pela fonte.</string>

@@ -203,6 +203,7 @@
     <string name="settings_about_library_opencc4j">&#x7B80;&#x7E41;&#x6587;&#x672C;&#x8F6C;&#x6362;&#x3002;</string>
     <string name="settings_about_library_liquid_glass">Android 13+ &#x6DB2;&#x6001;&#x73BB;&#x7483;&#x6548;&#x679C;&#x3002;</string>
     <string name="settings_about_library_zxing">&#x9879;&#x76EE;&#x5730;&#x5740;&#x548C;&#x767B;&#x5F55;&#x4E8C;&#x7EF4;&#x7801;&#x751F;&#x6210;&#x3002;</string>
+    <string name="settings_about_library_sponsorblock">&#x7A7A;&#x964D;&#x52A9;&#x624B;&#x7684;&#x793E;&#x533A;&#x6807;&#x6CE8;&#x7247;&#x6BB5;&#x6570;&#x636E;&#xFF08;&#x975E;&#x5B98;&#x65B9;&#x793E;&#x533A;&#x7248;&#xFF09;&#x3002;</string>
     <string name="settings_playback_section">播放设置</string>
     <string name="settings_playback_quality_title">&#x9ED8;&#x8BA4;&#x753B;&#x8D28;</string>
     <string name="settings_playback_quality_description">&#x8FDB;&#x5165;&#x64AD;&#x653E;&#x65F6;&#x4F18;&#x5148;&#x8BF7;&#x6C42;&#x8BE5;&#x753B;&#x8D28;&#xFF0C;&#x5B9E;&#x9645;&#x53EF;&#x7528;&#x7531;&#x8D26;&#x53F7;&#x6743;&#x9650;&#x548C;&#x7247;&#x6E90;&#x51B3;&#x5B9A;&#x3002;</string>

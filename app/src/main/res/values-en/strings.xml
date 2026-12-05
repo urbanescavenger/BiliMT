@@ -199,6 +199,7 @@
     <string name="settings_about_library_opencc4j">Simplified-Traditional text conversion.</string>
     <string name="settings_about_library_liquid_glass">Android 13+ liquid glass effects.</string>
     <string name="settings_about_library_zxing">Generates the project URL and sign-in QR codes.</string>
+    <string name="settings_about_library_sponsorblock">Community-annotated skip segments for the air-jump assistant (unofficial community build).</string>
     <string name="settings_playback_section">Playback</string>
     <string name="settings_playback_quality_title">Default quality</string>
     <string name="settings_playback_quality_description">Requests this quality when entering playback; actual availability depends on account permission and source.</string>

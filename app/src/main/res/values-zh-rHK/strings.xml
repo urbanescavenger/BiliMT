@@ -130,6 +130,7 @@
     <string name="settings_about_library_opencc4j">&#x7C21;&#x7E41;&#x6587;&#x672C;&#x8F49;&#x63DB;&#x3002;</string>
     <string name="settings_about_library_liquid_glass">Android 13+ &#x6DB2;&#x614B;&#x73BB;&#x7483;&#x6548;&#x679C;&#x3002;</string>
     <string name="settings_about_library_zxing">&#x9805;&#x76EE;&#x5730;&#x5740;&#x548C;&#x767B;&#x5165;&#x4E8C;&#x7DAD;&#x78BC;&#x751F;&#x6210;&#x3002;</string>
+    <string name="settings_about_library_sponsorblock">&#x7A7A;&#x964D;&#x52A9;&#x624B;&#x7684;&#x793E;&#x7FA4;&#x6A19;&#x8A3B;&#x7247;&#x6BB5;&#x8CC7;&#x6599;&#xFF08;&#x975E;&#x5B98;&#x65B9;&#x793E;&#x7FA4;&#x7248;&#xFF09;&#x3002;</string>
     <string name="settings_playback_section">播放設定</string>
     <string name="settings_playback_quality_title">預設畫質</string>
     <string name="settings_playback_quality_description">進入播放時優先請求該畫質，實際可用由帳號權限同片源決定。</string>
