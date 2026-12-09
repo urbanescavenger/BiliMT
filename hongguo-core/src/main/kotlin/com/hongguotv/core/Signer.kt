@@ -380,7 +380,10 @@ internal class Signer(
     private fun medusaV5(url: String, body: ByteArray?, ts: Int, who: Map<String, String>): String {
         val query = sm3(url.substringAfter('?').toByteArray(Charsets.UTF_8))
         val f13 = hashF13(query, body?.let { digest("MD5", it) } ?: ByteArray(16), ts)
-        val flags = hex("4480000000000000")
+        // Current app requests use an all-zero envelope flag in both the protobuf
+        // and outer payload. The old flags can produce HTTP 200 with an empty
+        // body for newly registered anonymous devices.
+        val flags = ByteArray(8)
         val version = who.getValue("version_name")
         // 补齐设备信封中截至字段 38 的 36 个已观测字段。
         // 这组字段在实测中恢复了空响应；尚未逐项证明每个字段都必需。
