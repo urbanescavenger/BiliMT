@@ -32,7 +32,7 @@ class UpdateDownloader(
     fileName: String = asset.name,
     onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
   ): File = withContext(Dispatchers.IO) {
-    val dir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+    val dir = updatesDir().apply { mkdirs() }
     val safeName = sanitizeFileName(fileName)
     val target = File(dir, safeName)
     val temp = File(dir, "$safeName.tmp")
@@ -71,6 +71,7 @@ class UpdateDownloader(
         val elapsedMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
         val avgKbPerSec = target.length() * 1000L / elapsedMs / 1024L
         Log.i(TAG, "download complete: name=${asset.name} bytes=${target.length()} elapsed=${elapsedMs}ms avg=${avgKbPerSec}KB/s")
+        pruneOldApks(dir, keep = target)
         return@withContext target
       } catch (e: IOException) {
         // temp 留着供下轮从已下字节续传
@@ -135,23 +136,39 @@ class UpdateDownloader(
   }
 
   fun isDownloaded(fileName: String): Boolean {
-    val f = File(File(appContext.cacheDir, "updates"), sanitizeFileName(fileName))
+    val f = File(File(appContext.filesDir, "updates"), sanitizeFileName(fileName))
     return f.exists() && f.length() > 0
   }
 
   /**
-   * 缓存文件大小，不存在返回 -1。
-   * 用于 refresh() 时校验缓存是否与远端 asset 一致：debug/release 都复用固定 asset 名
-   * （如 BiliMT-debug.apk），旧包残留在 cache 里会让 isDownloaded() 恒真，导致每次都
-   * 安装旧缓存 APK 而不重新下载新包（更新后版本号不变）。只有大小匹配才视为已是最新包。
+   * 已下载文件大小，不存在返回 -1。
+   * 用于 refresh() 时校验本地包是否与远端 asset 一致：debug/release 都复用固定 asset 名
+   * （如 BiliMT-debug.apk），旧包留在磁盘上会让 isDownloaded() 恒真，导致每次都
+   * 安装旧包而不重新下载新包（更新后版本号不变）。只有大小匹配才视为已是最新包。
    */
   fun downloadedFileSize(fileName: String): Long {
-    val f = File(File(appContext.cacheDir, "updates"), sanitizeFileName(fileName))
+    val f = File(File(appContext.filesDir, "updates"), sanitizeFileName(fileName))
     return if (f.exists()) f.length() else -1L
   }
 
   fun downloadedFile(fileName: String): File =
-    File(File(appContext.cacheDir, "updates"), sanitizeFileName(fileName))
+    File(File(appContext.filesDir, "updates"), sanitizeFileName(fileName))
+
+  /**
+   * 更新包放 filesDir 而不是 cacheDir：cacheDir 由系统按存储压力随时回收，
+   * 装完/重启后安装包可能凭空消失，下次重装又得整包重下。filesDir 不会被自动清。
+   */
+  private fun updatesDir(): File = File(appContext.filesDir, "updates")
+
+  /** 只留本次下载的安装包，避免每版累积几十 MB。 */
+  private fun pruneOldApks(dir: File, keep: File) {
+    dir.listFiles()?.forEach { file ->
+      if (file != keep && file.isFile) {
+        val deleted = file.delete()
+        Log.i(TAG, "prune old update package: ${file.name} deleted=$deleted")
+      }
+    }
+  }
 
   private fun sanitizeFileName(name: String): String =
     name.replace(Regex("""[^\w.\-]"""), "_")

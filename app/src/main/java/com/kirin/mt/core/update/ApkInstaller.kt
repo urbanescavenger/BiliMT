@@ -9,6 +9,9 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 
+/** 安装时使用的临时副本目录（相对 cacheDir），与 filesDir 里的原包分开。 */
+private const val UpdateStagingDir = "updates/install"
+
 sealed class InstallResult {
   data class Started(val intent: Intent) : InstallResult()
   data object NeedsUnknownSourcesPermission : InstallResult()
@@ -47,11 +50,24 @@ class ApkInstaller(
       if (!canInstallPackages()) {
         return InstallResult.NeedsUnknownSourcesPermission
       }
-      val intent = buildInstallIntent(file)
+      val intent = buildInstallIntent(stageCopy(file))
       activity.startActivity(intent)
       InstallResult.Started(intent)
     } catch (e: Exception) {
       InstallResult.Failed(e.message ?: e.javaClass.simpleName)
     }
+  }
+
+  /**
+   * 安装器可能在自己的流程结束后删掉输入文件（部分电视盒/定制桌面的包安装器会这么做），
+   * 因此交给安装器的始终是 cacheDir 里的一次性副本；filesDir 里的原包保留，
+   * 安装失败或之后想重装都不必重新下载。
+   */
+  private fun stageCopy(source: File): File {
+    val dir = File(appContext.cacheDir, UpdateStagingDir).apply { mkdirs() }
+    dir.listFiles()?.forEach { it.deleteRecursively() }
+    val target = File(dir, source.name)
+    source.copyTo(target, overwrite = true)
+    return target
   }
 }
