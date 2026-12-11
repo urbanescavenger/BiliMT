@@ -4,30 +4,10 @@
   "logo": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaFile/3CEAE9E_773_wexfnw_20250911190012684newMediaFile.gif",
   "sites": [
     {
-      "key": "360資源資源",
-      "name": "🔥360資源資源",
-      "type": 1,
-      "api": "https://360zy.com/api.php/provide/vod/at/json",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "group": "综合-采集站"
-    },
-    {
       "key": "360",
       "name": "360 | 采集",
       "type": 1,
       "api": "https://360zy.com/api.php/provide/vod/",
-      "searchable": 1,
-      "changeable": 1,
-      "group": "综合-采集站"
-    },
-    {
-      "key": "如意采集资源",
-      "name": "如意｜采集",
-      "type": 1,
-      "api": "https://cj.rycjapi.com/api.php/provide/vod/at/json/",
-      "playerType": 1,
       "searchable": 1,
       "changeable": 1,
       "group": "综合-采集站"
@@ -944,6 +924,37 @@
         "header": {
           "user-agent": "Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36",
           "referer": "https://www.xyflv.cc/"
+        }
+      }
+    },
+    {
+      "name": "-爱酷-",
+      "type": 0,
+      "url": "https://jx.zhanlangbu.com/?url=",
+      "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇艺",
+          "youku",
+          "优酷",
+          "mgtv",
+          "芒果",
+          "letv",
+          "乐视",
+          "pptv",
+          "PPTV",
+          "sohu",
+          "bilibili",
+          "哔哩哔哩",
+          "哔哩"
+        ],
+        "ext": {
+          "header": {
+            "user-agent": "Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36"
+          }
         }
       }
     },
@@ -1970,35 +1981,6 @@
       }
     },
     {
-      "name": "精选1",
-      "type": 0,
-      "url": "https://svip.ikumiao.icu/dm/?uid=4292751&key=dikpqruyBHLNQW0346&url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "letv",
-          "乐视",
-          "pptv",
-          "PPTV",
-          "sohu",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩"
-        ],
-        "header": {
-          "User-Agent": "Lavf/58.12.100"
-        }
-      }
-    },
-    {
       "name": "💕分享者AI1",
       "type": 1,
       "url": "https://zy.qiaoji8.com/neibu.php?url=",
@@ -2207,91 +2189,14 @@
       "url": "https://p8.a8ys.xyz/player/lgec.php?code=a8ys&from=a8all&key=TYYXG98&pid=239412&psid=7&pnid=1&url="
     },
     {
-      "name": "360資源資源",
-      "type": 0,
-      "url": "https://www.360jiexi.com/player/?url="
-    },
-    {
-      "name": "暴風資源",
-      "type": 0,
-      "url": "https://bfzyplayer.com/player/?url="
-    },
-    {
-      "name": "豪華資源",
-      "type": 0,
-      "url": "https://hhjiexi.com/play/?url="
-    },
-    {
-      "name": "量子資源",
-      "type": 0,
-      "url": "https://lziplayer.com/?url="
-    },
-    {
-      "name": "櫻花資源",
-      "type": 0,
-      "url": "https://jx.yhzybf.com/player/jx.php?url="
-    },
-    {
-      "name": "ikun資源",
-      "type": 0,
-      "url": "https://www.ikdmjx.com/?url="
-    },
-    {
-      "name": "A05",
-      "type": 0,
-      "url": "http://www.wpsseo.cn/line.php?n=7&url="
-    },
-    {
-      "name": "奧斯卡資源",
-      "type": 0,
-      "url": "https://aosikazyplayurl.com/?url="
-    },
-    {
-      "name": "LTRX",
-      "type": 1,
-      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
-      "ext": {
-        "flag": [
-          "rx"
-        ]
-      }
-    },
-    {
-      "name": "⑦秒播",
-      "type": 1,
-      "url": "https://app.okmedcos.com/4k/?url="
-    },
-    {
-      "name": "王牌",
-      "type": 1,
-      "url": "https://za.kuanjv.com/?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "搜狐",
-          "sohu",
-          "letv",
-          "乐视",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "xigua",
-          "西瓜"
-        ]
-      }
-    },
-    {
       "name": "GGTV2",
       "type": 1,
       "url": "https://play.fuqizhishi.com/jx/API.php?appkey=xiaobai888&url="
+    },
+    {
+      "name": "aiku",
+      "type": 1,
+      "url": "https://jx.zhanlangbu.com/API.php?appkey=53df3aa2fdb66bcbc4d05730b6fbfc71&url="
     },
     {
       "name": "懒人",
@@ -2456,64 +2361,55 @@
       }
     },
     {
-      "name": "17kyun",
+      "name": "王牌",
       "type": 1,
-      "url": "http://17kyun.com/api.php?url="
+      "url": "https://za.kuanjv.com/?url=",
+      "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇艺",
+          "youku",
+          "优酷",
+          "mgtv",
+          "芒果",
+          "搜狐",
+          "sohu",
+          "letv",
+          "乐视",
+          "bilibili",
+          "哔哩哔哩",
+          "哔哩",
+          "xigua",
+          "西瓜"
+        ]
+      }
     },
     {
-      "name": "618G",
+      "name": "LTRX",
       "type": 1,
-      "url": "https://jx.618g.com/?url="
+      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
+      "ext": {
+        "flag": [
+          "rx"
+        ]
+      }
     },
     {
-      "name": "久播",
-      "type": 1,
-      "url": "https://jx.jiubojx.com/vip.php?url="
-    },
-    {
-      "name": "MUTV",
-      "type": 1,
-      "url": "https://jiexi.janan.net/jiexi/?url="
-    },
-    {
-      "name": "小蒋",
-      "type": 1,
-      "url": "https://www.kpezp.cn/jlexi.php?url="
-    },
-    {
-      "name": "云端",
-      "type": 1,
-      "url": "https://jx.ergan.top/?url="
-    },
-    {
-      "name": "66",
-      "type": 1,
-      "url": "https://api.3jx.top/vip/?url="
-    },
-    {
-      "name": "瞄派对",
-      "type": 1,
-      "url": "https://api.jiexi.one/api/?key=Sv5qJ05C6Oy62kCnEc&url="
-    },
-    {
-      "name": "高清2",
+      "name": "CL4K02",
       "type": 0,
-      "url": "https://dmku.dijiaxia.com/?url="
-    },
-    {
-      "name": "高清4",
-      "type": 0,
-      "url": "http://an61.com/jx/vip?v="
-    },
-    {
-      "name": "扶风",
-      "type": 1,
-      "url": "https://vip.byteamone.cn/api/?key=vpO0packXeAp4XYCnA&url="
-    },
-    {
-      "name": "追剧达人3",
-      "type": 1,
-      "url": "http://jx.vipmv.co/json3/?url="
+      "url": "https://app.okmedcos.com/4k/?url=",
+      "ext": {
+        "flag": [
+          "CL4K",
+          "qq",
+          "腾讯",
+          "pptv",
+          "PPTV"
+        ]
+      }
     },
     {
       "name": "巧记",
@@ -2551,37 +2447,6 @@
       }
     },
     {
-      "name": "南府影视",
-      "type": 1,
-      "url": "http://play.szbodankyy.com/cnmb111/?url=",
-      "t": 186,
-      "i": "checkat2021-12-2819:44:36"
-    },
-    {
-      "name": "优视影视",
-      "type": 1,
-      "url": "http://ccc.ysys.asia/jx/?id=2&url=",
-      "t": 481,
-      "i": "checkat2021-12-2819:44:55"
-    },
-    {
-      "name": "Yoyo1",
-      "type": 1,
-      "url": "https://json.legendwhb.cn/znjson.php/?url=",
-      "t": 906,
-      "i": "checkat2021-12-2819:44:34"
-    },
-    {
-      "name": "13",
-      "type": 0,
-      "url": "https://9kjx.com/?url="
-    },
-    {
-      "name": "牛牛",
-      "type": 1,
-      "url": "https://jiexi.niuniuzy.org/m3u8/?url="
-    },
-    {
       "name": "5",
       "type": 1,
       "url": "https://8700.top/api/?type=app&key=hdJPNHumGa905uqoee&url=",
@@ -2600,6 +2465,166 @@
           "奇艺"
         ]
       }
+    },
+    {
+      "name": "11号解析",
+      "type": 0,
+      "url": "https://api.qianqi.net/vip/?url="
+    },
+    {
+      "name": "💖分享者2",
+      "type": 1,
+      "url": "https://stray.serv00.net/s3.php?url=",
+      "header": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.145 Safari/537.36"
+      }
+    },
+    {
+      "name": "💖分享者3",
+      "type": 1,
+      "url": "https://stray.serv00.net/s4.php?url=",
+      "header": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
+      }
+    },
+    {
+      "name": "💖分享者4",
+      "type": 1,
+      "url": "https://stray.serv00.net/s5.php?url=",
+      "header": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.145 Safari/537.36"
+      }
+    },
+    {
+      "name": "星辰云解析2",
+      "type": 1,
+      "url": "https://json.key521.cn/api/?key=df27d9ca9ec97e22c47f8565a50aa6f5&url="
+    },
+    {
+      "name": "AG",
+      "type": 0,
+      "url": "https://www.codjx.com/?url="
+    },
+    {
+      "name": "盒",
+      "type": 0,
+      "url": " https://tljiaqing.nde.tw/m3u8/?url="
+    },
+    {
+      "name": "💝分享者解析0",
+      "type": 1,
+      "url": "http://8.134.205.252:39466/ceshi/qianyi.php?key=rkd&url="
+    },
+    {
+      "name": "💝分享者解析2",
+      "type": 1,
+      "url": "http://zxy-th1.jsszks.dpdns.org:8090/?url="
+    },
+    {
+      "name": "💝分享者解析7",
+      "type": 1,
+      "url": "http://jiexi.fc8001.top/QdmDeQSTpxSyDwgn.php?url="
+    },
+    {
+      "name": "💝分享者解析8",
+      "type": 1,
+      "url": "http://zq0143yimmi.xian.zxtongshuo.cn/qq.php?url="
+    },
+    {
+      "name": "jx165",
+      "type": 1,
+      "url": "https://ltjx.kuaixiao.vip/home/api?type=ys&uid=506916&key=dlmpwBHIKLMPQRVW23&url=",
+      "ext": {
+        "flag": [
+          "ltnb"
+        ]
+      }
+    },
+    {
+      "name": "Json聚合2",
+      "type": 3,
+      "url": "http:///Demo"
+    },
+    {
+      "name": "Web聚合2",
+      "type": 3,
+      "url": "http:///Web"
+    },
+    {
+      "name": "Web聚合3",
+      "type": 3,
+      "url": "https://ghproxy.monkeyray.net/raw.githubusercontent.com/yoursmile66/TVBox/main/Web"
+    },
+    {
+      "name": "Json聚合3",
+      "type": 3,
+      "url": "https://ghproxy.monkeyray.net/raw.githubusercontent.com/yoursmile66/TVBox/main/Demo"
+    },
+    {
+      "name": "影视2",
+      "type": 3,
+      "url": "https://gh-proxy.org/raw.githubusercontent.com/ggrrttyyiii/CatVodSpider/refs/heads/main/json/影视"
+    },
+    {
+      "name": "Web聚合4",
+      "type": 3,
+      "url": "http://xhztv.top/Web"
+    },
+    {
+      "name": "Json聚合4",
+      "type": 3,
+      "url": "http://xhztv.top/Demo"
+    },
+    {
+      "name": "推荐22",
+      "url": "http://115.231.220.36:8801/jx/tvbox/zyy.php?url=",
+      "type": 1,
+      "ext": {
+        "flag": [
+          "youku",
+          "qq",
+          "qiyi",
+          "bilibili",
+          "mgtv",
+          "pptv",
+          "xigua",
+          "xiguatv",
+          "mytv",
+          "dsj",
+          "FYNB",
+          "NBY",
+          "BTJSON"
+        ],
+        "header": {
+          "User-Agent": "Dalvik/2.1.0"
+        }
+      }
+    },
+    {
+      "name": "DJ专线",
+      "url": "http://jx.voooe.cn/api/?key=aa70f97f8c109a3c6937ea27a98da6e0&url=",
+      "flag": [
+        "duanju"
+      ],
+      "header": {
+        "User-Agent": "Dalvik/2.1.0"
+      },
+      "type": 1
+    },
+    {
+      "name": "盘古2",
+      "type": 4,
+      "url": "https://www.pangujiexi.com/jiexi/?url=",
+      "ext": {
+        "header": {
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36 Edg/110.0.1587.57"
+        }
+      }
+    },
+    {
+      "name": "盘古3",
+      "type": 0,
+      "url": "http://www.pangujiexi.cc/jiexi.php?url="
     },
     {
       "name": "阳途",
@@ -2712,14 +2737,9 @@
       }
     },
     {
-      "name": "解析23",
+      "name": "暴风",
       "type": 0,
-      "url": "https://www.pangujiexi.cc/jiexi.php?url="
-    },
-    {
-      "name": "tkys",
-      "type": 1,
-      "url": "https://rx.bt5v.com/json/jsonindex.php/?url=",
+      "url": "https://bfzyplayer.com/player/?url=",
       "ext": {
         "flag": [
           "qq",
@@ -2729,77 +2749,23 @@
           "奇艺",
           "youku",
           "优酷",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
           "mgtv",
           "芒果",
-          "rx",
-          "ltnb",
+          "letv",
+          "乐视",
+          "pptv",
+          "PPTV",
+          "sohu",
           "bilibili",
-          "1905",
-          "xigua"
+          "哔哩哔哩",
+          "哔哩"
         ]
       }
     },
     {
-      "name": "2-小猫咪",
+      "name": "精选1",
       "type": 0,
-      "url": "http://player.xmmi.xyz/player/?url="
-    },
-    {
-      "name": "ğŸ’‹Soä¸¶",
-      "type": 0,
-      "url": "https://tljiaqing.nde.tw/m3u8/?url="
-    },
-    {
-      "name": "公众号猫技解析",
-      "type": 1,
-      "url": "http://120.53.102.254/jx2/jiexi.php?type=ys&uid=230629&key=公众号【猫技】&url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "企鹅",
-          "IQiYi",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "YouKu",
-          "优酷",
-          "sohu",
-          "SoHu",
-          "搜狐",
-          "letv",
-          "LeShi",
-          "乐视",
-          "imgo",
-          "mgtv",
-          "MangGuo",
-          "芒果",
-          "SLYS4k",
-          "BYGA",
-          "luanzi",
-          "AliS",
-          "dxzy",
-          "bilibili",
-          "QEYSS",
-          "xigua",
-          "西瓜视频",
-          "腾讯视频",
-          "奇艺视频",
-          "优酷视频",
-          "芒果视频",
-          "乐视视频"
-        ]
-      }
-    },
-    {
-      "name": "全部",
-      "type": 0,
-      "url": "https://yun.ckmov.com/?url=",
+      "url": "https://svip.ikumiao.icu/dm/?uid=4292751&key=dikpqruyBHLNQW0346&url=",
       "ext": {
         "flag": [
           "qq",
@@ -2810,7 +2776,6 @@
           "youku",
           "优酷",
           "mgtv",
-          "imgo",
           "芒果",
           "letv",
           "乐视",
@@ -2822,41 +2787,19 @@
           "哔哩"
         ],
         "header": {
-          "User-Agent": "okhttp/4.1.0"
+          "User-Agent": "Lavf/58.12.100"
         }
       }
     },
     {
-      "name": "影探B",
-      "type": 1,
-      "url": "http://lflong.lyyytv.cn/json.php?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
-          "mgtv",
-          "芒果",
-          "rx",
-          "ltnb",
-          "bilibili",
-          "1905",
-          "xigua"
-        ]
-      }
+      "name": "FosiPlayer",
+      "type": 0,
+      "url": "https://play.fositv.com/?url="
     },
     {
-      "name": "影探C",
-      "type": 1,
-      "url": "https://kk.hdjh.xyz/home/api?type=ys&uid=5282164&key=cdfqstuwCFJSTWX679&url=",
+      "name": "主解析",
+      "type": 0,
+      "url": "https://kalbim.xatut.top/kalbim2025/781718/play/video_player.php?url=",
       "ext": {
         "flag": [
           "qq",
@@ -2866,199 +2809,30 @@
           "奇艺",
           "youku",
           "优酷",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
           "mgtv",
           "芒果",
-          "rx",
-          "ltnb",
-          "bilibili",
-          "1905",
-          "xigua"
-        ]
-      }
-    },
-    {
-      "name": "影探D",
-      "type": 1,
-      "url": "http://m3u8.lyyytv.cn/json.php?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "sohu",
-          "搜狐",
           "letv",
           "乐视",
-          "mgtv",
-          "芒果",
-          "rx",
-          "ltnb",
-          "bilibili",
-          "1905",
-          "xigua"
-        ]
-      }
-    },
-    {
-      "name": "绿叶",
-      "url": "https://hc.izny.cn/json.php?url=",
-      "type": 1,
-      "ext": {
-        "flag": [
-          "qiyi",
-          "imgo",
-          "爱奇艺",
-          "奇艺",
-          "qq",
-          "腾讯",
-          "youku",
-          "优酷",
           "pptv",
           "PPTV",
-          "letv",
-          "乐视",
-          "leshi",
+          "sohu",
           "bilibili",
           "哔哩哔哩",
-          "哔哩",
-          "mgtv",
-          "芒果",
-          "sohu",
-          "xigua",
-          "fun",
-          "风行"
-        ],
-        "header": {
-          "User-Agent": "Mozilla/5.0"
-        }
-      }
-    },
-    {
-      "name": "Fosi",
-      "url": "https://play.fositv.com/?url=",
-      "type": 0,
-      "ext": {
-        "flag": [
-          "qiyi",
-          "imgo",
-          "爱奇艺",
-          "奇艺",
-          "qq",
-          "腾讯",
-          "youku",
-          "优酷",
-          "pptv",
-          "PPTV",
-          "letv",
-          "乐视",
-          "leshi",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "mgtv",
-          "芒果",
-          "sohu",
-          "xigua",
-          "fun",
-          "风行"
-        ],
-        "header": {
-          "User-Agent": "Mozilla/5.0"
-        }
-      }
-    },
-    {
-      "name": "qiao",
-      "type": 1,
-      "url": "https://www.qiaoji8.com/tvbox/neibu.php?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "tucheng",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
-          "mgtv",
-          "芒果",
-          "tnmb",
-          "seven",
-          "yzm",
-          "aliyun",
-          "RJuMao",
-          "bilibili",
-          "1905",
-          "xinvip",
-          "XAL",
-          "qiqi",
-          "XALS",
-          "YuMi-vip"
+          "哔哩"
         ]
       }
     },
     {
-      "name": "冰哲",
+      "name": "自建解析",
       "type": 1,
-      "url": "https://jx.bingzhe.wang/api/v1/tvbox/parse?key=Rjb9UE4d4So4XY&url="
-    },
-    {
-      "name": "ovvo",
-      "type": 0,
-      "url": "https://json.ovvo.pro/jx.php?url="
-    },
-    {
-      "name": "龙虾",
-      "type": 1,
-      "url": "http://lyin.xyz/longxia.php?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "qiyi",
-          "mgtv",
-          "youku",
-          "letv",
-          "sohu",
-          "xigua",
-          "1905"
-        ],
-        "header": {
-          "User-Agent": "Dalvik/2.1.0"
-        }
-      }
-    },
-    {
-      "name": "高清解析4",
-      "type": 0,
-      "url": "http://egwang186.gitee.io/?url="
-    },
-    {
-      "name": "高清解析9",
-      "type": 0,
-      "url": "http://60jx.com/?url="
-    },
-    {
-      "name": "dytt",
-      "type": 0,
-      "url": "https://vip.dyttzyplay.com/?url="
-    },
-    {
-      "name": "官方",
-      "type": 1,
-      "url": "https://google.com/api/?url="
+      "url": "https://YOUR-DOMAIN.com/tvbox/parse?url=",
+      "flag": [
+        "qq",
+        "youku",
+        "iqiyi",
+        "mgtv"
+      ],
+      "enabled": false
     }
   ]
 }
