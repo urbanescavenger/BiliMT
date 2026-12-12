@@ -1,13 +1,34 @@
 {
-  "spider": "http://oss4liview.moji.com/thd_file/2026/12/08/a716c5fba0a7500748630f33d94419f7.jpg;md5;c46facad4c413b8e959aeedb1413e1ba",
+  "spider": "http://oss4liview.moji.com/thd_file/2026/12/12/1b63c0ddac24b1adf33b52993c400c5d.jpg;md5;b87ec65ba7679c471616f968b28389c1",
   "wallpaper": "https://www.loliapi.com/acg/",
   "logo": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaFile/3CEAE9E_773_wexfnw_20250911190012684newMediaFile.gif",
   "sites": [
+    {
+      "key": "360資源資源",
+      "name": "資源資源（直连）",
+      "type": 1,
+      "api": "https://360zy.com/api.php/provide/vod/at/json",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "cn": "直连",
+      "group": "综合-采集站"
+    },
     {
       "key": "360",
       "name": "360 | 采集",
       "type": 1,
       "api": "https://360zy.com/api.php/provide/vod/",
+      "searchable": 1,
+      "changeable": 1,
+      "group": "综合-采集站"
+    },
+    {
+      "key": "如意采集资源",
+      "name": "如意｜采集",
+      "type": 1,
+      "api": "https://cj.rycjapi.com/api.php/provide/vod/at/json/",
+      "playerType": 1,
       "searchable": 1,
       "changeable": 1,
       "group": "综合-采集站"
@@ -1162,6 +1183,16 @@
       "url": "https://vip.nxflv.com/home/api?uid=701203&key=bltuyCEFKLTX013679&url="
     },
     {
+      "name": "leduo",
+      "type": 1,
+      "url": "https://api.ldjx.cc/wp-api/getvodurl.php?token=1001&vid=",
+      "ext": {
+        "flag": [
+          "leduo"
+        ]
+      }
+    },
+    {
       "name": "欢雨",
       "type": 1,
       "url": "http://www.youhuifuligou.com/json/?id=7&url=",
@@ -1933,11 +1964,6 @@
       "url": "https://www.kuaikanys.net/jiexi/jiexi-gf/?url="
     },
     {
-      "name": "999",
-      "type": 0,
-      "url": "https://huayong.net/999/?v="
-    },
-    {
       "name": "巧计",
       "type": 1,
       "url": "https://zy.qiaoji8.com/xiafan.php?url=",
@@ -1981,6 +2007,11 @@
       }
     },
     {
+      "name": "超特解析",
+      "type": 1,
+      "url": "http://zxy-th1.jsszks.dpdns.org:8090/?url="
+    },
+    {
       "name": "💕分享者AI1",
       "type": 1,
       "url": "https://zy.qiaoji8.com/neibu.php?url=",
@@ -2007,6 +2038,21 @@
           "User-Agent": "okhttp/4.9.1"
         }
       }
+    },
+    {
+      "name": "💕分享者嗅探*",
+      "type": 0,
+      "url": "http://154.44.26.196/player/qu.php?v="
+    },
+    {
+      "name": "YT的解析",
+      "type": 0,
+      "url": "https://jx.yangtu.top/?url="
+    },
+    {
+      "name": "999",
+      "type": 0,
+      "url": "https://huayong.net/999/?v="
     },
     {
       "name": "嘉禾解析B",
@@ -2447,6 +2493,11 @@
       }
     },
     {
+      "name": "牛牛",
+      "type": 1,
+      "url": "https://jiexi.niuniuzy.org/m3u8/?url="
+    },
+    {
       "name": "5",
       "type": 1,
       "url": "https://8700.top/api/?type=app&key=hdJPNHumGa905uqoee&url=",
@@ -2467,164 +2518,14 @@
       }
     },
     {
-      "name": "11号解析",
+      "name": "leduoweb",
       "type": 0,
-      "url": "https://api.qianqi.net/vip/?url="
-    },
-    {
-      "name": "💖分享者2",
-      "type": 1,
-      "url": "https://stray.serv00.net/s3.php?url=",
-      "header": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.145 Safari/537.36"
-      }
-    },
-    {
-      "name": "💖分享者3",
-      "type": 1,
-      "url": "https://stray.serv00.net/s4.php?url=",
-      "header": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
-      }
-    },
-    {
-      "name": "💖分享者4",
-      "type": 1,
-      "url": "https://stray.serv00.net/s5.php?url=",
-      "header": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.145 Safari/537.36"
-      }
-    },
-    {
-      "name": "星辰云解析2",
-      "type": 1,
-      "url": "https://json.key521.cn/api/?key=df27d9ca9ec97e22c47f8565a50aa6f5&url="
-    },
-    {
-      "name": "AG",
-      "type": 0,
-      "url": "https://www.codjx.com/?url="
-    },
-    {
-      "name": "盒",
-      "type": 0,
-      "url": " https://tljiaqing.nde.tw/m3u8/?url="
-    },
-    {
-      "name": "💝分享者解析0",
-      "type": 1,
-      "url": "http://8.134.205.252:39466/ceshi/qianyi.php?key=rkd&url="
-    },
-    {
-      "name": "💝分享者解析2",
-      "type": 1,
-      "url": "http://zxy-th1.jsszks.dpdns.org:8090/?url="
-    },
-    {
-      "name": "💝分享者解析7",
-      "type": 1,
-      "url": "http://jiexi.fc8001.top/QdmDeQSTpxSyDwgn.php?url="
-    },
-    {
-      "name": "💝分享者解析8",
-      "type": 1,
-      "url": "http://zq0143yimmi.xian.zxtongshuo.cn/qq.php?url="
-    },
-    {
-      "name": "jx165",
-      "type": 1,
-      "url": "https://ltjx.kuaixiao.vip/home/api?type=ys&uid=506916&key=dlmpwBHIKLMPQRVW23&url=",
+      "url": "https://api.ldjx.cc/wp-api/ifrty.php?vid=",
       "ext": {
         "flag": [
-          "ltnb"
+          "leduo"
         ]
       }
-    },
-    {
-      "name": "Json聚合2",
-      "type": 3,
-      "url": "http:///Demo"
-    },
-    {
-      "name": "Web聚合2",
-      "type": 3,
-      "url": "http:///Web"
-    },
-    {
-      "name": "Web聚合3",
-      "type": 3,
-      "url": "https://ghproxy.monkeyray.net/raw.githubusercontent.com/yoursmile66/TVBox/main/Web"
-    },
-    {
-      "name": "Json聚合3",
-      "type": 3,
-      "url": "https://ghproxy.monkeyray.net/raw.githubusercontent.com/yoursmile66/TVBox/main/Demo"
-    },
-    {
-      "name": "影视2",
-      "type": 3,
-      "url": "https://gh-proxy.org/raw.githubusercontent.com/ggrrttyyiii/CatVodSpider/refs/heads/main/json/影视"
-    },
-    {
-      "name": "Web聚合4",
-      "type": 3,
-      "url": "http://xhztv.top/Web"
-    },
-    {
-      "name": "Json聚合4",
-      "type": 3,
-      "url": "http://xhztv.top/Demo"
-    },
-    {
-      "name": "推荐22",
-      "url": "http://115.231.220.36:8801/jx/tvbox/zyy.php?url=",
-      "type": 1,
-      "ext": {
-        "flag": [
-          "youku",
-          "qq",
-          "qiyi",
-          "bilibili",
-          "mgtv",
-          "pptv",
-          "xigua",
-          "xiguatv",
-          "mytv",
-          "dsj",
-          "FYNB",
-          "NBY",
-          "BTJSON"
-        ],
-        "header": {
-          "User-Agent": "Dalvik/2.1.0"
-        }
-      }
-    },
-    {
-      "name": "DJ专线",
-      "url": "http://jx.voooe.cn/api/?key=aa70f97f8c109a3c6937ea27a98da6e0&url=",
-      "flag": [
-        "duanju"
-      ],
-      "header": {
-        "User-Agent": "Dalvik/2.1.0"
-      },
-      "type": 1
-    },
-    {
-      "name": "盘古2",
-      "type": 4,
-      "url": "https://www.pangujiexi.com/jiexi/?url=",
-      "ext": {
-        "header": {
-          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36 Edg/110.0.1587.57"
-        }
-      }
-    },
-    {
-      "name": "盘古3",
-      "type": 0,
-      "url": "http://www.pangujiexi.cc/jiexi.php?url="
     },
     {
       "name": "阳途",
@@ -2763,6 +2664,43 @@
       }
     },
     {
+      "name": "解析23",
+      "type": 0,
+      "url": "https://www.pangujiexi.cc/jiexi.php?url="
+    },
+    {
+      "name": "DJ专线",
+      "url": "http://jx.voooe.cn/api/?key=aa70f97f8c109a3c6937ea27a98da6e0&url=",
+      "flag": [
+        "duanju"
+      ],
+      "header": {
+        "User-Agent": "Dalvik/2.1.0"
+      },
+      "type": 1
+    },
+    {
+      "ext": {
+        "header": {
+          "Accept": "*/*",
+          "Origin": "https://jx.xmflv.com"
+        }
+      },
+      "name": "虎斑XM",
+      "type": 0,
+      "url": "https://wpsseo.cn/player/?id="
+    },
+    {
+      "name": "BLWH",
+      "type": 1,
+      "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
+      "ext": {
+        "header": {
+          "User-Agent": "okhttp/4.9.1"
+        }
+      }
+    },
+    {
       "name": "精选1",
       "type": 0,
       "url": "https://svip.ikumiao.icu/dm/?uid=4292751&key=dikpqruyBHLNQW0346&url=",
@@ -2792,9 +2730,46 @@
       }
     },
     {
+      "name": "👉测试解析👈",
+      "type": 1,
+      "url": "http://php.xuan666.icu/高兴/api8.php?url=",
+      "ext": {
+        "flag": [
+          "味精4K",
+          "mgtv",
+          "qq"
+        ],
+        "header": {
+          "User-Agent": "okhttp/4.9.1"
+        }
+      }
+    },
+    {
       "name": "FosiPlayer",
       "type": 0,
       "url": "https://play.fositv.com/?url="
+    },
+    {
+      "name": "蓝光速解②",
+      "type": 1,
+      "url": "http://jx.wuleiyun.com/api/?key=QKFoRFrnfBOayqwhn8&url=",
+      "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇异",
+          "iqiyi",
+          "youku",
+          "优酷",
+          "bilibili",
+          "哔哩哔哩",
+          "yk",
+          "mgtv",
+          "芒果"
+        ]
+      }
     },
     {
       "name": "主解析",
@@ -2823,16 +2798,9 @@
       }
     },
     {
-      "name": "自建解析",
+      "name": "官方",
       "type": 1,
-      "url": "https://YOUR-DOMAIN.com/tvbox/parse?url=",
-      "flag": [
-        "qq",
-        "youku",
-        "iqiyi",
-        "mgtv"
-      ],
-      "enabled": false
+      "url": "https://google.com/api/?url="
     }
   ]
 }
