@@ -185,18 +185,25 @@ app 侧 IPv4 优先只管本机这一跳。WEB `/player` 能过 bot 闸（真实
 **手机同网正常**：同一 Wi-Fi 不一定同一出口。补充 12-13 12:51 上传的手机日志
 （`logs_live_20261213_125116.log`，同一时刻手机也连本地 Wi-Fi）：
 
-- 手机实际出口 **不是家宽**：`SabrSession: sabrUrl=…&ip=107.148.76.33&…`（RAK 代理节点）；
-  该日志前一天还有 `YtNet: connect … proxy=HTTP @ 127.0.0.1:10808`，说明手机走本地
-  代理/VPN，OkHttp 日志里的 `proxy=direct` 只是看不到 TUN。
+- 手机在 **12:47:07 的服务器可见出口是 RAK**：`SabrSession: sabrUrl=…&ip=107.148.76.33&…`。
+  前一天（12-11）同一手机的会话曾是 `ip=2a12:a301:2006::10ea`（与 TV 12-13 的出口相同），
+  说明手机的出口在两次测试之间变了。用户称当前手机 VPN 未开——单凭日志只能确定
+  「YouTube 看到的是 RAK」，机制可能是代理 App 的 TUN/规则模式、路由器策略路由或另一 SSID，
+  不能仅凭此断言 VPN 开着。
 - 同一分钟对比：**12:47:07 手机 NewPipe `getInfo` 成功**（`NewPipe SABR harvest videoFormats=12`、
   `SABR playback ready … itag135(480p)`、12 轨），而 TV 在 12:45~12:47 的 NewPipe 全部
-  `LOGIN_REQUIRED`；两端 VISIONOS 直链都 `LOGIN_REQUIRED`（客户端级），手机能播靠的是
-  **经 RAK 出口的 NewPipe 主链**。
-- TV 的 `sabrUrl` 是 `ip=2a12:a301:2006::10ea`（家宽/代理的 IPv6 出口），与手机出口不同。
+  `LOGIN_REQUIRED`；两端 VISIONOS 直链都 `LOGIN_REQUIRED`（客户端级）。
+- TV 的 `sabrUrl` 是 `ip=2a12:a301:2006::10ea`（家宽/代理的 IPv6 出口），与手机 12:47 的出口不同。
 
-⇒ 不是「同 Wi-Fi 就一定同出口」：手机 app 流量被本地代理/VPN 送到 RAK，TV 走家宽 IPv6 出口，
-后者被 YouTube 判 bot。**处置是把 TV 的流量切到同一干净出口（RAK 或其它）并强制 IPv4**，
-或等家宽出口的临时拦截自解；重启 TV app 不会改变出口 IP，只能清本地会话，不能根治。
+⇒ 需要判别两件事：
+1. **手机现在的公网出口**（VPN 关闭状态）是 RAK 还是家宽？若不是 RAK，12:47 那次是走了别的路由；
+   若仍是 RAK，说明有代理 App TUN/路由器策略在接管手机流量，把同样规则应用到 TV 即可。
+2. 若手机与 TV 确认是同一出口、TV 仍失败，则差异在**设备本地的 visitor/会话身份**（TV 的
+   NewPipe/WebView 会话可能已被标）；下一步是清 TV 的 YouTube 会话（应用数据/WebView cookies）
+   后复测，而不是继续换 IP。
+
+**处置**：把 TV 的流量切到与手机相同的干净出口（若手机确为 RAK），并在出口强制 IPv4；或等
+家宽出口的临时拦截自解。重启 TV app 不改变出口 IP。
 
 **处置**：①换干净出口（优先强制 IPv4：Xray `domainStrategy: UseIPv4` / freedom 出站 sockopt，
 或换节点）；②这类临时 bot 拦截通常几十分钟~数小时后自解，期间不要高频重试（本场 2 分钟 7 次
