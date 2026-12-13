@@ -6790,3 +6790,125 @@ ABR 仍 `buffer-critical downgrade 1440p → 1080p silenceHang=true`,并给 1440
 **验收**:`forced downgrade trigger` 后的降档目标只能是相邻低档(高度差一档);240p/360p 不再
 由 forced 路径产生。**否证**:一档降不够导致 stall 明显变多 ⇒ 改为 `max(在途速率, susRaw)` 选档,
 或允许缓冲 <5s 时降两档。
+
+---
+
+## §82 2026-12-13 判读:连续重载不降档 = 画质锁单轨(不是 ABR 没评估)
+
+### §82.1 现场(`logs_live_20261213_121119.log`,TV,12-13 11:12~11:29)
+
+**前情(手选的动机)**:同一进程上一支 2337s 视频在 Auto 下两次整场重载——
+
+- 10:44:04 `stall detected … buffered=8%`;此前 10:43:18 2160→1440、10:43:53 1440→1080,
+  1080p 请求实测只有 ~6 Mbps;
+- 11:00:33 `stall detected … buffered=48%`(fwdBuf 实际只有 82ms);此前 11:00:13 2160→1440,
+  1440p 请求 seg 耗时 24s = ~12 Mbps;
+- 两次重载都复用同一 sid(`SABR single-stream: sid=ekP6Lg…`)、回到 `selected=itag298(720p)`
+  起播,冷却(90s/180s)过后 ABR 又爬回 2160p。
+
+⇒ 11:13:23 的手选 1440p 是用户主动「钉住 1440p、别再爬 4K」的规避动作,不是误触。
+
+本场:
+
+- 11:12:09 视频 `YbBq18JPfVk` 起播:`SABR PlaybackInfo … videoTracks=14(all=14)`,ABR 自动从 720p
+  爬到 2160p/315;
+- 11:13:18 ABR 已自主强制降档:`forced downgrade … itag315(2160p) → 1440p`,并切到 itag308;
+- 11:13:21.947 切档后的 308 请求零字节超时(`zero-reply #1 … SocketTimeoutException`),
+  `SabrDataSource.open … → evict sid=5dlWIBFwyanzfOTorZBKfg`——**会话已被 evict**;
+- 11:13:23 播放器重新 resolve(起点仍 63154ms);11:13:28:
+  `SABR PlaybackInfo: selected=itag308(1440p) videoTracks=1(all=14)`、
+  `YtSabrManifest: rawVideoTracks=1 isVideo=1 itags=[308]`、
+  `YtSabrChunk: init … trackSelLen=1 sets=[set0[2]=308, …]`;
+- 此后所有 `YtSabrAbr` 行都是 `fmts=308[13336172]` 单轨,`up=null down=null`;
+- 11:19:42 `stall detected` + `stall-reached cooldown: 1440p excluded 90s`;11:19:50 重载仍
+  `videoTracks=1`,仍只有 308;
+- 11:23:27 repeat #2 冷却 180s;11:23:32 `InvalidPoToken(status=3)` → error-retry;
+  11:23:39 重载仍 single 308;
+- 11:28:42 换下一个视频才回到 `videoTracks=14(all=14)`。
+
+### §82.2 结论
+
+`videoTracks=1(all=14)` ⟺ `request.preferredQualityId != null`(`YoutubePlaybackResolver.kt:3372`)。
+TV 端唯一能把该字段写进 request 的路径是清晰度面板选档(`PlayerScreen.kt:1427-1435`)——stall/
+error 重试、SABR seek、音轨/选集切换都不会锁单轨(选集切换虽也带 `selectedQuality?.id`,但
+只对 B站/PGC 有分P页的视频生效,YouTube 没有 pages)。
+
+**11:13:28 为什么重载**:13:23 那次重解析来自「清晰度面板选中 1440p」——用户看到 Auto 再次
+爬到 2160p(11:12:59 已 4K、fwdBuf 从 14s 往下跌),选 1440p 是为了**钉住画质、阻止 Auto 再爬**。
+清晰度切换在实现上就是 `copy(preferredQualityId=308)` 重跑 resolve,这一步本身会重建 MediaSource;
+更不巧的是 13:21 该会话刚被零字节超时 evict(`SABR session reuse` 不可能),所以连会话内换 itag
+都做不到,只能重新 harvest:13:23 发起,13:28 才拿到新会话(日志无 `SABR session reuse`,只有
+`NewPipe SABR harvest`)。若会话未被 evict,这轮只需在会话内换档、不会多出 5s 的 harvest。
+
+从这之后:
+
+1. 新会话只有 308 一档,ABR 的候选池 `fmts=` 只有 308,`up/down` 全 null;
+2. 即使 `stall-reached cooldown` 把 1440p 排除,也没有更低档可切,重载只能继续 1440p;
+3. 锁存在 `activeRequest.preferredQualityId` 里,stall/error 重试按同一 request 重解析 ⇒
+   锁跨重载存活;
+4. 清晰度面板**没有「自动」项**,选过档后只能退出视频重进(新 request 的
+   `preferredQualityId=null`)才能回到自适应。
+
+与 §70 的区别:§70 是 ABR 没有评估点(慢滴阻塞 loader),本场是 ABR 在评估但**没有候选轨**;
+与 §41/§67「手切单轨」同源。
+
+### §82.3 建议(未改码)
+
+- 清晰度面板区分两种语义:「自动(自适应)」= 清 `preferredQualityId` 保留全梯;
+  「上限 Xp」= 只限制 ABR 爬升高度、仍保留低档可降。当前只有「钉死单档」,用户想阻止 4K
+  就只能牺牲降档能力(本次 11:19/11:23 的直接原因)。
+- 面板显式标出「已锁定」并提供一键回自动;
+- Auto 反复爬 2160p 后 stall 的根因(短时突发 45~60M 被当成常态,大段实际 6~15M)另行排查,
+  修 estimate/爬升闸前先按 §39 判据链复核,不要直接改升/降档规则。
+
+---
+
+## §83 2026-12-13 判读:2160p 降档决定已下,但单流 drain 把新档请求挡 6~20s
+
+### §83.1 现场(同一日志,12-13 10:43~11:00,全 Auto)
+
+ABR 对 2160p 饥饿**每次都做了强制降档决定**,但实际换档被旧 2160p 响应的后台 drain 挡住:
+
+| ABR 决定 | 旧 2160p 响应结束 | 新档请求发出 | 实际延迟 | 结果 |
+|---|---|---|---|---|
+| 10:43:18 2160→1440 | 10:43:23.671 (rn=72, 29.2s) | 10:43:23.671 | 5.6s | 10:43:53 再降 1080;10:44:04 stall 重载 |
+| 10:49:09 2160→1440 | 10:49:21.602 (rn=50, 20.1s) | 10:49:21.603 | 12.5s | 10:49:22 BUFFERING,10:49:29 恢复 |
+| 10:56:19 2160→1440 | 10:56:26.154 (rn=146, 18.2s) | 10:56:26.155 | 6.7s | 10:56:29 BUFFERING,10:56:32 恢复 |
+| 11:00:13 2160→1440 | 11:00:32.668 (rn=185, 24.0s) | 11:00:32.669 | 19.0s | 11:00:33 stall 重载 |
+| 11:13:18 2160→1440 | 已完成 11:13:18.595 | 11:13:18.596 | 0s | 下一笔 308 零字节超时 → evict(另一问题) |
+
+### §83.2 机制
+
+- `shouldCancelChunkLoad` 只取消 media3 的**加载 chunk**;此时请求段往往已经 handoff,
+  剩下的是 2160p 响应的 margin 后继段,由 `SabrMediaFetcher` 的后台 drain 继续读。
+- `fetchAndAwaitHandoff` 是**单流**语义:下一笔请求默认 `prev.join()` 等上一笔 drain 结束;
+  只有两条抢占规则——同轨远距离 seek、音频 drain 遇到视频饥饿。
+- **没有「上一笔 drain 的 itag 已不是当前选中视频档」这条抢占规则**。所以降档决定之后,
+  新档请求要等旧的 13~38MB 2160p 响应读完(6~20s),期间画面仍是 2160p、继续掉缓冲;
+  缓冲见底就由 8s stall 看门狗整场重载 —— 这就是 10:44:04 / 11:00:33 两次 Auto 重载。
+- 旧档 drain 的数据在切档后已无播放价值(即使切回,重拉一次即可),继续读纯占单流槽位。
+
+### §83.3 改动(P11-352,已实施)
+
+`SabrMediaFetcher.fetchAndAwaitHandoff` 的抢占判断补一条:
+
+```
+prevStaleVideo = prevReq != null && prevReq.segment > 0 && videoFormat != null &&
+    prevReq.formatItag != videoFormat?.itag && prevReq.formatItag != audioFormat?.itag
+```
+
+命中 → 打 `drain preempt: format switch (bufAhead=…) cancel stale video drain itag=X → itag=Y age=…ms`,
+`activeCall?.cancel(); prev.cancel(); prev.join()`。仍保持「同一时刻一条 POST」,只是不再替已作废的
+旧档把剩余 margin 读完。`segment > 0` 排除 init 响应(与 farSeek 同口径);音频 drain 仍只由既有
+「视频饥饿」规则抢占,不受影响。
+
+**历史校核**(`scripts/verify_drain_block.py`,351 份日志 / 314 次 `buffer-critical downgrade` 决定,
+85 次能定位目标档与下一笔请求):旧档 drain 在决定后仍活跃 >2s 的 **19 次**,`drain_end-T`
+中位 **7.26s**、p90 **15.89s**、max **19.01s**;19 次的前一笔 itag 全部是视频档
+(308×7、137×6、315×5、303×1),**没有一次是音频档** ⇒ 新规则只命中「切走后的旧视频档」,
+不会误伤同档顺序请求/音频等待。19 次里 3 次在决定后 30s 内 stall(含 12-13 11:00:13 那次,
+19.0s 后重载)。另有 22 次「新档请求 >2s」与旧 drain 无关(前一笔已结束),属其它路径,不在本改动内。
+
+**验收**:降档决定后新档 `fetch rn=` 紧跟在决定日志后(不再等旧档 `REAL`);无
+`Interrupted/Canceled → evict`;同档顺序请求的 `fetch rn=` 间隔不变;2160p 饥饿后不再出现
+「旧档 drain 占流 → 新档迟到 → stall 重载」。

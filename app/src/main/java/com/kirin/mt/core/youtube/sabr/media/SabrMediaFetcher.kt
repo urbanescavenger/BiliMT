@@ -1665,11 +1665,32 @@ internal class SabrMediaFetcher(
           val videoStarving = req.formatItag == videoFormat?.itag &&
             bufferedAheadNoteMs in 1L..VIDEO_PREEMPT_AUDIO_RUNWAY_MS
           val audioAgeMs = SystemClock.elapsedRealtime() - drainStartMs
+          // P11-352:切档后的旧档 drain 立即让位。
+          // 降档决定(selectFormat 已把 videoFormat 换成新档)之后,旧档响应的 margin 后继段
+          // 仍在后台读;它已不再是选中档,继续读纯占单流槽位(真机 2160p 剩余 13~38MB = 6~20s),
+          // 新档请求只能排队,期间画面仍停在旧档、继续掉缓冲,最终由 stall 看门狗整场重载。
+          // 历史校核(351 份日志 / 314 次降档决定):旧档 drain 在决定后仍活跃 >2s 的有 19 次,
+          // 中位 7.3s / p90 15.9s / max 19.0s,全部是视频档(308/315/303/137),其中 3 次 30s 内 stall。
+          // 保留「同一时刻一条流」不变:cancel 后再发新请求,不并发第二条 POST。
+          val prevStaleVideo = prevReq != null && prevReq.segment > 0 &&
+            videoFormat != null &&
+            prevReq.formatItag != videoFormat?.itag &&
+            prevReq.formatItag != audioFormat?.itag
           if (prevIsAudio && videoStarving && audioAgeMs >= AUDIO_PREEMPT_MIN_AGE_MS) {
             Log.i(
               tag,
               "drain preempt: video starving (bufAhead=${bufferedAheadNoteMs}ms), " +
                 "cancel audio drain itag=${prevReq?.formatItag} age=${audioAgeMs}ms",
+            )
+            activeCall?.cancel()
+            prev.cancel()
+            prev.join()
+          } else if (prevStaleVideo) {
+            Log.i(
+              tag,
+              "drain preempt: format switch (bufAhead=${bufferedAheadNoteMs}ms), " +
+                "cancel stale video drain itag=${prevReq?.formatItag} → itag=${req.formatItag} " +
+                "age=${SystemClock.elapsedRealtime() - drainStartMs}ms",
             )
             activeCall?.cancel()
             prev.cancel()
