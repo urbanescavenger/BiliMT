@@ -205,8 +205,16 @@ app 侧 IPv4 优先只管本机这一跳。WEB `/player` 能过 bot 闸（真实
 **处置**：把 TV 的流量切到与手机相同的干净出口（若手机确为 RAK），并在出口强制 IPv4；或等
 家宽出口的临时拦截自解。重启 TV app 不改变出口 IP。
 
-**处置**：①换干净出口（优先强制 IPv4：Xray `domainStrategy: UseIPv4` / freedom 出站 sockopt，
-或换节点）；②这类临时 bot 拦截通常几十分钟~数小时后自解，期间不要高频重试（本场 2 分钟 7 次
-重试会加重）；③可试「播放优先级 → WEB-SABR 优先」走 WebView 路径（有冷启动冻结风险，先小范围验）；
-④代码层可加「NewPipe LOGIN_REQUIRED 且 WEB /player 有 serverAbrStreamingUrl 时，改走 WEB-SABR
-会话（WebView n-transform）」的兜底——需单独评估，勿在未验证前替换主链。
+**12-13 12:54 TV debug 复核（用户「tv 用 debug 成功了」）**：`logs_live_20261213_125641.log`，
+dev.r2410（`com.kirin.mt.debug`，含 P11-352/353），`priority=Sabr`（跳过 VISIONOS 直链），
+`SabrSession … ip=107.148.76.33`（与手机 12:47 同为 RAK 出口）；全日志 **0 次**
+`LOGIN_REQUIRED` / `NewPipe getInfo failed`，两次 `SABR playback ready`（13 轨），
+12:55:42 首帧，随后 360p / est≈2.8M、缓冲 27s。**结论**：成功来自「出口切到 RAK + 优先级回
+SABR」，不是 debug 包本身；debug 包只是顺带带上了两处新修复（本场未出现
+`drain preempt: format switch`，drain 抢占未触发）。RAK 出口带宽偏低（开播前 pos=0 还
+stall 一次、360p 起播），换更快的干净节点可改善。
+
+**处置（汇总）**：①把 TV 出口固定到干净节点（当前 RAK 可通，但带宽偏低；优先强制 IPv4：
+Xray `domainStrategy: UseIPv4` / freedom 出站 sockopt，或换节点）；②这类临时 bot 拦截通常
+几十分钟~数小时后自解，期间不要高频重试；③WEB-SABR 优先档有 WebView 冷启冻结风险，先小范围验；
+④代码层「NewPipe LOGIN_REQUIRED → WEB /player SABR」兜底需单独评估，勿在未验证前替换主链。
