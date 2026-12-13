@@ -1,17 +1,16 @@
 {
-  "spider": "http://oss4liview.moji.com/thd_file/2026/12/12/1b63c0ddac24b1adf33b52993c400c5d.jpg;md5;b87ec65ba7679c471616f968b28389c1",
+  "spider": "http://oss4liview.moji.com/thd_file/2026/12/12/1abe79877806271570e8c466b5fe3476.jpg;md5;0820e221d17afac4239893ffea24e065",
   "wallpaper": "https://www.loliapi.com/acg/",
   "logo": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaFile/3CEAE9E_773_wexfnw_20250911190012684newMediaFile.gif",
   "sites": [
     {
       "key": "360資源資源",
-      "name": "資源資源（直连）",
+      "name": "🔥360資源資源",
       "type": 1,
       "api": "https://360zy.com/api.php/provide/vod/at/json",
       "searchable": 1,
       "quickSearch": 1,
-      "filterable": 0,
-      "cn": "直连",
+      "filterable": 1,
       "group": "综合-采集站"
     },
     {
@@ -2235,6 +2234,88 @@
       "url": "https://p8.a8ys.xyz/player/lgec.php?code=a8ys&from=a8all&key=TYYXG98&pid=239412&psid=7&pnid=1&url="
     },
     {
+      "name": "360資源資源",
+      "type": 0,
+      "url": "https://www.360jiexi.com/player/?url="
+    },
+    {
+      "name": "暴風資源",
+      "type": 0,
+      "url": "https://bfzyplayer.com/player/?url="
+    },
+    {
+      "name": "豪華資源",
+      "type": 0,
+      "url": "https://hhjiexi.com/play/?url="
+    },
+    {
+      "name": "量子資源",
+      "type": 0,
+      "url": "https://lziplayer.com/?url="
+    },
+    {
+      "name": "櫻花資源",
+      "type": 0,
+      "url": "https://jx.yhzybf.com/player/jx.php?url="
+    },
+    {
+      "name": "ikun資源",
+      "type": 0,
+      "url": "https://www.ikdmjx.com/?url="
+    },
+    {
+      "name": "A05",
+      "type": 0,
+      "url": "http://www.wpsseo.cn/line.php?n=7&url="
+    },
+    {
+      "name": "奧斯卡資源",
+      "type": 0,
+      "url": "https://aosikazyplayurl.com/?url="
+    },
+    {
+      "name": "LTRX",
+      "type": 1,
+      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
+      "ext": {
+        "flag": [
+          "rx"
+        ]
+      }
+    },
+    {
+      "name": "⑦秒播",
+      "type": 1,
+      "url": "https://app.okmedcos.com/4k/?url="
+    },
+    {
+      "name": "王牌",
+      "type": 1,
+      "url": "https://za.kuanjv.com/?url=",
+      "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇艺",
+          "youku",
+          "优酷",
+          "mgtv",
+          "芒果",
+          "搜狐",
+          "sohu",
+          "letv",
+          "乐视",
+          "bilibili",
+          "哔哩哔哩",
+          "哔哩",
+          "xigua",
+          "西瓜"
+        ]
+      }
+    },
+    {
       "name": "GGTV2",
       "type": 1,
       "url": "https://play.fuqizhishi.com/jx/API.php?appkey=xiaobai888&url="
@@ -2407,57 +2488,6 @@
       }
     },
     {
-      "name": "王牌",
-      "type": 1,
-      "url": "https://za.kuanjv.com/?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "搜狐",
-          "sohu",
-          "letv",
-          "乐视",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "xigua",
-          "西瓜"
-        ]
-      }
-    },
-    {
-      "name": "LTRX",
-      "type": 1,
-      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
-      "ext": {
-        "flag": [
-          "rx"
-        ]
-      }
-    },
-    {
-      "name": "CL4K02",
-      "type": 0,
-      "url": "https://app.okmedcos.com/4k/?url=",
-      "ext": {
-        "flag": [
-          "CL4K",
-          "qq",
-          "腾讯",
-          "pptv",
-          "PPTV"
-        ]
-      }
-    },
-    {
       "name": "巧记",
       "type": 1,
       "url": "https://www.qiaoji8.com/tvbox/json1.php?url=",
@@ -2615,32 +2645,6 @@
       "name": "金鹰",
       "type": 0,
       "url": "https://hd.iapijy.com/play/?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "letv",
-          "乐视",
-          "pptv",
-          "PPTV",
-          "sohu",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩"
-        ]
-      }
-    },
-    {
-      "name": "暴风",
-      "type": 0,
-      "url": "https://bfzyplayer.com/player/?url=",
       "ext": {
         "flag": [
           "qq",
