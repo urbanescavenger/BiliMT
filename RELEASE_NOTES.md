@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0-alpha.11](#v400-alpha11)
 - [v4.0.0-alpha.10](#v400-alpha10)
 - [v4.0.0-alpha.9](#v400-alpha9)
 - [v4.0.0-alpha.8](#v400-alpha8)
@@ -433,6 +434,46 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.0-alpha.11
+
+**SABR 切档降档及时生效 + TV 账号弹窗焦点（P11-352 / P11-353）**
+
+### SABR：切档后旧档 drain 立即让位（P11-352）
+
+**现象**：2160p 饥饿时 ABR 已经下了强制降档，但画面仍停在 2160p、继续掉缓冲，最后 stall
+重载。真机日志 `logs_live_20261213_121119.log` 里 10:43:18 / 10:49:09 / 10:56:19 / 11:00:13
+四次降档决定后，新档请求都要等旧 2160p 响应 drain 完（5.1 / 11.9 / 6.7 / 19.0s）；
+11:00 那次决定后 19s 才发 1440p 请求，0.8s 后缓冲见底 → 11:00:33 重载。
+
+**根因**：`SabrMediaFetcher` 是单流语义，下一笔请求默认等上一笔后台 drain 结束。旧档切走后
+剩余的 13~38MB 响应已没有播放价值，却仍占着单流槽位。
+
+**修复**：增加抢占分支——上一笔 drain 是视频档且已不是当前选中档时，
+`activeCall.cancel() + prev.cancel()`，立即发新档请求；仍保持同一时刻只有一条 POST，
+不动 ABR 升降档判据链。日志新增 `drain preempt: format switch …`。
+
+**历史校核**（`scripts/verify_drain_block.py`，351 份日志 / 314 次降档决定）：旧 drain 在
+决定后仍活跃 >2s 共 **19 次**，`drain_end−决定` 中位 7.26s / p90 15.89s / max 19.01s，
+全部是视频档（308/315/303/137），无音频档；其中 3 次 30s 内 stall。
+
+### TV：账号操作弹窗焦点（P11-353）
+
+**现象**：点「我的」页账号行弹出退出登录后，焦点仍在背后的账号行/设置列表，D-pad 选不中
+弹窗按钮。
+
+**修复**：弹窗从普通 Box 叠层改为真 `Dialog`（独立 window 焦点根，D-pad 不会逃回背景），
+初焦用 `requestFocusWithRetry` 落到「取消」（破坏性操作的安全默认档）；返回交给
+`Dialog.onDismissRequest`。
+
+### 备注
+
+- 2026-12-13 TV 端 YouTube 新视频全挂的判读（P11-354）：YouTube 对匿名 visionOS/NewPipe
+  客户端返回 `LOGIN_REQUIRED`，WEB `/player` 仍 `playable=OK` 但只给 SABR URL；先换干净出口
+  （优先强制 IPv4）再复测。详见 `docs/youtube-anonymous-client-probe.md` §9。
+- 云编译：`49068221075`（commit `ffab98fd`）通过。
 
 ---
 

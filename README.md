@@ -156,6 +156,8 @@ BiliMT 内置红果短剧源，移动端与 TV 共用：
 | v4.0.0-alpha.8 | **B站首页分区恢复：分区/轮播图请求补 buvid cookie，修复全分区空白**（P11-346）。`region/feed/rcmd` 无 WBI 签名，B 站按 buvid 风控，缺 buvid3/4 直接回 HTTP 412 风控页，旧代码静默吞掉导致所有分区恒空；现分区 feed/banner 统一带 buvid（`ensureBuvidCookies`，匿名可用），失败打 `BiliMT:Home` 日志不再静默。 |
 | v4.0.0-alpha.7 | **红果播放全线修复（播放/分集双故障）**（P11-344/345）。①「播放设备注册失败」：根因为本机 DNS 黑洞字节系 applog 域名（非 App 缺陷），修复后设备注册恢复，upload 恢复持久化；②空响应（HTTP 200 空 body）根治——移植上游 0.16.12–0.16.17：主取流切官方现行协议 `reading.snssdk.com/novel/player/multi_video_model/preload/v1`、Medusa v5 device envelope 补齐（14/38→全量）、空响应自动回退 v5 签名 GET video_tab、RemoteVideo CDN 故障切备源、失败日志带 stage/档位诊断；③**分集目录改走 App 接口** `reading/bookapi/directory/all_items/v/`（网页 vid_list 自 2026-11-27 起只剩 3 个预览密文 id，数字分集目录须由 App 接口返回）——修复「分集数据异常」全系列不可播。另：TVBox 切线路/切源无效修复（同址线路折叠+同源短路，P11-343）；TVBox 社区源 recommended 终态收敛至 7 站（成人源过滤+人工判定）。 |
 | v4.0.0-alpha.9 | **YouTube 播放：OkHttp DNS 改为 IPv4 优先**（P11-347）。2026-12-05 真机确认出口地址被 Google 判 bot 时全链 `LOGIN_REQUIRED`；DNS 结果稳定排序 IPv4 优先、IPv6 保留兜底，覆盖 InnerTube/NewPipe/SABR/Piped/n 解密全部 OkHttp 请求；日志加 `ipv4-first` 标记。链式代理最终出口仍需在对应节点/路由强制 IPv4。 |
+| v4.0.0-alpha.10 | **红果点播恢复 + 应用内更新安装包保留**（P11-349/350）。红果按上游 0.16.30 修 v5 签名两处常量（`field21` 369、envelope flags 全零），修点播 HTTP 200+0B 空响应；应用内更新包改存 `filesDir/updates`，安装前复制到 `cacheDir` 交系统安装器，修装完/重启后被清掉导致重下。 |
+| v4.0.0-alpha.11 | **SABR 切档降档立即生效 + TV 账号弹窗焦点**（P11-352/353）。切档后取消已作废旧档的后台 drain，修 2160p 降档决定被旧响应挡 6~20s、最终 stall 重载（351 份日志 / 314 次降档校核，19 次受影响）；账号操作弹窗改真 `Dialog` 并把初焦落到「取消」，修点账号行后焦点仍在背后、D-pad 选不中。 |
 
 ### v3.1.3
 

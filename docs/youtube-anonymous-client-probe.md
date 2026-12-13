@@ -157,3 +157,49 @@ watch 页匿名加载（两台）：`playabilityStatus=OK`、`playableInEmbed=tr
 **结论**：这类 `LOGIN_REQUIRED` 先按出口族排查（IPv4/IPv6 各打一次），不要先怀疑客户端版本或上游修复；yt-dlp/FreeTube/LibreTube 当期均无针对性修复（FreeTube 明示只能换干净 IP）。
 
 **后续（2026-12-05 12:23，TV dev.r2401）**：链式代理场景下，TV 本地 DNS 被污染成 `174.132.167.252` / `2001::1` / `31.13.67.41` 等假地址，app 的连接由本机代理按 SNI 转发；最终出口是链式代理的下游节点（本次链路 `oracle` → `rk.19961226.xyz`，该机只有公网 IPv6）。同一 VPS 的 IPv4 对 4 个视频（含 TV 失败的 3 个）全部 `status=OK`，而 RAK `107.148.76.33` 出口对其中 3 个 `LOGIN_REQUIRED`、只 `dQw4w9WgXcQ` 正常。⇒ 被标对象是**链路最终出口 IP/地址族**；app 侧 IPv4 优先只覆盖本机直连这一段，链式出口需在出口节点或路由上强制 IPv4（Xray VLESS 出站 `domainStrategy: UseIPv4`，freedom 出站 `streamSettings.sockopt.domainStrategy: UseIPv4`）或换干净出口。
+
+---
+
+## 9. 2026-12-13 TV(BRAVIA) 复盘：新视频全挂 = 匿名客户端被 LOGIN_REQUIRED，缓存会话仍能播
+
+**现场**：`logs_live_20261213_124754.log`（TV Sony BRAVIA，App 4.0.0-alpha.9，播放优先级=visionOS 直链，12:11~12:47）。
+
+- 12:45~12:47 连续试 7 个视频：每次 `VISIONOS direct unplayable: status=LOGIN_REQUIRED`，
+  `NewPipe getInfo failed: YouTube probably temporarily blocked anonymous watch access with this IP,
+  got error LOGIN_REQUIRED: "Sign in to confirm that you're not a bot"`（全日志 30 次）；
+- WEB `/player`（WebView，移动 WEB 身份+128/132B poToken）仍 `playable=OK`，`serverAbrStreamingUrl`
+  与 ustreamerConfig 都在，但 `rawAdaptive=6 / parsedAdaptive=0 / firstHasAny=false` —— adaptive
+  元数据在、**没有 url/cipher**，只有 SABR URL；
+- 代码的 WEB last-resort 不直接用这份 WEB SABR URL（classic n-decrypt 已退役），而是再调一次
+  NewPipe `getInfo` 建 SABR 会话 → 再次 LOGIN_REQUIRED → 落 DASH/HLS 兜底 → 同一路再失败 ⇒
+  `playback launch failed: YouTube no decodable video/audio formats`；
+- 12:12~12:28 能播的几场都是**已有缓存会话**（`SABR session reuse: videoId=… sid=…`），
+  且媒体吞吐只有 0.8~3 Mbps（rn=1 1.5MB/14s≈876Kbps，12:17 音频段 18s 超时 evict）；
+  新视频没有缓存会话 ⇒ 全部失败。
+
+**出口**：会话 URL 的 `ip=2a12:a301:2006::10ea` 是 **IPv6**；OkHttp 侧虽然是 `ipv4-first`、
+`proxy=direct` 连 142.251.x，但最终出口仍是代理/路由的 IPv6。与 §8 同类：被标的是**最终出口**，
+app 侧 IPv4 优先只管本机这一跳。WEB `/player` 能过 bot 闸（真实 WebView 身份），说明不是整段 IP 封死，
+而是 visionOS/NewPipe 这类匿名 API 客户端被拦。
+
+**手机同网正常**：同一 Wi-Fi 不一定同一出口。补充 12-13 12:51 上传的手机日志
+（`logs_live_20261213_125116.log`，同一时刻手机也连本地 Wi-Fi）：
+
+- 手机实际出口 **不是家宽**：`SabrSession: sabrUrl=…&ip=107.148.76.33&…`（RAK 代理节点）；
+  该日志前一天还有 `YtNet: connect … proxy=HTTP @ 127.0.0.1:10808`，说明手机走本地
+  代理/VPN，OkHttp 日志里的 `proxy=direct` 只是看不到 TUN。
+- 同一分钟对比：**12:47:07 手机 NewPipe `getInfo` 成功**（`NewPipe SABR harvest videoFormats=12`、
+  `SABR playback ready … itag135(480p)`、12 轨），而 TV 在 12:45~12:47 的 NewPipe 全部
+  `LOGIN_REQUIRED`；两端 VISIONOS 直链都 `LOGIN_REQUIRED`（客户端级），手机能播靠的是
+  **经 RAK 出口的 NewPipe 主链**。
+- TV 的 `sabrUrl` 是 `ip=2a12:a301:2006::10ea`（家宽/代理的 IPv6 出口），与手机出口不同。
+
+⇒ 不是「同 Wi-Fi 就一定同出口」：手机 app 流量被本地代理/VPN 送到 RAK，TV 走家宽 IPv6 出口，
+后者被 YouTube 判 bot。**处置是把 TV 的流量切到同一干净出口（RAK 或其它）并强制 IPv4**，
+或等家宽出口的临时拦截自解；重启 TV app 不会改变出口 IP，只能清本地会话，不能根治。
+
+**处置**：①换干净出口（优先强制 IPv4：Xray `domainStrategy: UseIPv4` / freedom 出站 sockopt，
+或换节点）；②这类临时 bot 拦截通常几十分钟~数小时后自解，期间不要高频重试（本场 2 分钟 7 次
+重试会加重）；③可试「播放优先级 → WEB-SABR 优先」走 WebView 路径（有冷启动冻结风险，先小范围验）；
+④代码层可加「NewPipe LOGIN_REQUIRED 且 WEB /player 有 serverAbrStreamingUrl 时，改走 WEB-SABR
+会话（WebView n-transform）」的兜底——需单独评估，勿在未验证前替换主链。
