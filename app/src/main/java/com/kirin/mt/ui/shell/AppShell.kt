@@ -1906,7 +1906,6 @@ fun BiliTvApp(
             coroutineScope.launch { authRepository.clearSession() }
           },
           onDismiss = { showAccountMenu = false },
-          modifier = Modifier.align(Alignment.Center),
         )
       }
       if (showTvLoginDialog) {

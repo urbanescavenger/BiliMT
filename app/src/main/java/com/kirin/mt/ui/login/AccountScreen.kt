@@ -26,11 +26,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -40,6 +44,7 @@ import com.kirin.mt.core.auth.TvLoginPollResult
 import com.kirin.mt.core.storage.UserSession
 import com.kirin.mt.ui.account.AccountProfileCard
 import com.kirin.mt.ui.focus.BiliFocusableSurface
+import com.kirin.mt.ui.settings.requestFocusWithRetry
 import com.kirin.mt.ui.theme.BiliColors
 import com.kirin.mt.ui.theme.BiliRadius
 import com.kirin.mt.ui.theme.BiliSizing
@@ -285,64 +290,76 @@ fun TvAccountSettingsDialog(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler { onDismiss() }
-  Box(
-    modifier = modifier
-      .fillMaxSize()
-      .background(Color.Black.copy(alpha = 0.55f)),
-    contentAlignment = Alignment.Center,
+  val cancelFocusRequester = remember { FocusRequester() }
+  // 真 Dialog 窗口:独立焦点根。此前是普通 Box 叠层,弹窗出现后焦点仍留在背后的账号行/
+  // 设置列表上,D-pad 无法进入弹窗选项(2026-12-13 真机)。打开后焦点落到「取消」(破坏性
+  // 操作的安全默认档),带重试覆盖新窗口首帧节点未挂载的情况。
+  LaunchedEffect(Unit) {
+    cancelFocusRequester.requestFocusWithRetry("account-dialog cancel")
+  }
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
-    Column(
-      modifier = Modifier
-        .width(440.dp)
-        .background(BiliColors.SurfaceElevated, RoundedCornerShape(BiliRadius.Panel))
-        .padding(BiliSpacing.Xl),
-      verticalArrangement = Arrangement.spacedBy(BiliSpacing.Lg),
-      horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+      modifier = modifier
+        .fillMaxSize()
+        .background(Color.Black.copy(alpha = 0.55f)),
+      contentAlignment = Alignment.Center,
     ) {
-      Text(
-        text = stringResource(R.string.account_logout),
-        color = BiliColors.TextPrimary,
-        fontSize = BiliTypography.SectionTitle,
-        fontWeight = FontWeight.Bold,
-      )
-      Text(
-        text = stringResource(R.string.account_logout_confirm),
-        color = BiliColors.TextSecondary,
-        fontSize = BiliTypography.Body,
-      )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(
-          BiliSpacing.Md,
-          Alignment.CenterHorizontally,
-        ),
+      Column(
+        modifier = Modifier
+          .width(440.dp)
+          .background(BiliColors.SurfaceElevated, RoundedCornerShape(BiliRadius.Panel))
+          .padding(BiliSpacing.Xl),
+        verticalArrangement = Arrangement.spacedBy(BiliSpacing.Lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        BiliFocusableSurface(
-          scaleOnFocus = false,
-          shape = RoundedCornerShape(BiliRadius.Pill),
-          onClick = onDismiss,
+        Text(
+          text = stringResource(R.string.account_logout),
+          color = BiliColors.TextPrimary,
+          fontSize = BiliTypography.SectionTitle,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = stringResource(R.string.account_logout_confirm),
+          color = BiliColors.TextSecondary,
+          fontSize = BiliTypography.Body,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(
+            BiliSpacing.Md,
+            Alignment.CenterHorizontally,
+          ),
         ) {
-          Text(
-            text = stringResource(R.string.account_logout_cancel),
-            color = BiliColors.TextSecondary,
-            fontSize = BiliTypography.Body,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Md),
-          )
-        }
-        BiliFocusableSurface(
-          scaleOnFocus = false,
-          shape = RoundedCornerShape(BiliRadius.Pill),
-          onClick = onLogout,
-        ) {
-          Text(
-            text = stringResource(R.string.account_logout),
-            color = BiliColors.BiliPink,
-            fontSize = BiliTypography.Body,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Md),
-          )
+          BiliFocusableSurface(
+            modifier = Modifier.focusRequester(cancelFocusRequester),
+            scaleOnFocus = false,
+            shape = RoundedCornerShape(BiliRadius.Pill),
+            onClick = onDismiss,
+          ) {
+            Text(
+              text = stringResource(R.string.account_logout_cancel),
+              color = BiliColors.TextSecondary,
+              fontSize = BiliTypography.Body,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Md),
+            )
+          }
+          BiliFocusableSurface(
+            scaleOnFocus = false,
+            shape = RoundedCornerShape(BiliRadius.Pill),
+            onClick = onLogout,
+          ) {
+            Text(
+              text = stringResource(R.string.account_logout),
+              color = BiliColors.BiliPink,
+              fontSize = BiliTypography.Body,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = BiliSpacing.Xl, vertical = BiliSpacing.Md),
+            )
+          }
         }
       }
     }
