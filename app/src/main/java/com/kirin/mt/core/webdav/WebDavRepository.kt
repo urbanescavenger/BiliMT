@@ -2,12 +2,16 @@ package com.kirin.mt.core.webdav
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -63,6 +67,20 @@ class WebDavRepository(private val client: OkHttpClient) {
   )
 
   /**
+   * 大文件上传档位:跳过 8s 档。真机 12-14 日志里 9.4MB 日志第一次 PUT 在 8s 档超时(单次写卡住),
+   * 随后超时请求留下 WebDAV 锁 → 重试 423;慢上行(约 200KB/s)下 8s 单次 I/O 余量太小,直接给
+   * 15s/25s。
+   */
+  private val largeBodyLadder: List<Pair<OkHttpClient, Int>> = listOf(
+    probeClientLong to 15,
+    probeClientSlow to 25,
+    probeClientSlow to 25,
+  )
+
+  private fun ladderFor(size: Long): List<Pair<OkHttpClient, Int>> =
+    if (size >= LargeBodyThresholdBytes) largeBodyLadder else probeLadder
+
+  /**
    * P11-256:传输层的瞬时失败判据 —— 只有**网络异常**(超时/断连/重置,由调用方在 catch 里判)和
    * **5xx**(Cloudflare 边缘/源站冷启时常见的 502/503/504)值得重试;其余 HTTP 码(401/403/404/409…)
    * 是服务器的明确回答,重试纯属浪费用户时间。
@@ -82,29 +100,52 @@ class WebDavRepository(private val client: OkHttpClient) {
    * ([WebDavBackupService] 各入口)生成带上下文的失败消息(如「日志上传失败:logs_live_xxx.log」),
    * 判读细节(第几次、什么原因)全在日志里。非瞬态 HTTP 码立即返回 false,不空耗三档。
    */
-  suspend fun put(url: String, username: String, password: String, body: ByteArray): Boolean =
+  suspend fun put(
+    url: String,
+    username: String,
+    password: String,
+    body: ByteArray,
+    /** 已写字节数/总字节数。回调在 OkHttp IO 线程,UI 侧需自行切主线程。 */
+    onProgress: ((written: Long, total: Long) -> Unit)? = null,
+  ): Boolean =
     withContext(Dispatchers.IO) {
+      val requestBody = if (onProgress == null) {
+        body.toRequestBody(jsonMediaType)
+      } else {
+        ProgressRequestBody(body, jsonMediaType, onProgress)
+      }
       val request = Request.Builder()
         .url(url)
-        .put(body.toRequestBody(jsonMediaType))
+        .put(requestBody)
         .header("Authorization", Credentials.basic(username, password))
         .build()
+      val ladder = ladderFor(body.size.toLong())
       var lastReason = "未尝试"
-      probeLadder.forEachIndexed { index, (callClient, timeoutSec) ->
+      ladder.forEachIndexed { index, (callClient, timeoutSec) ->
         val attempt = index + 1
         val started = System.currentTimeMillis()
+        // 每次重试从 0 重新报进度(整包重传)。
+        onProgress?.invoke(0L, body.size.toLong())
+        var locked = false
         try {
           callClient.newCall(request).execute().use { response ->
             val elapsed = System.currentTimeMillis() - started
             val ok = response.isSuccessful
             Log.i(
               WebDavLogTag,
-              "put attempt=$attempt/${probeLadder.size} code=${response.code} ok=$ok bytes=${body.size} " +
+              "put attempt=$attempt/${ladder.size} code=${response.code} ok=$ok bytes=${body.size} " +
                 "elapsed=${elapsed}ms timeout=${timeoutSec}s url=$url",
             )
             if (ok) return@withContext true
             lastReason = "HTTP ${response.code}"
-            if (!isTransientTransferCode(response.code)) {
+            // 423 Locked:上一个超时的 PUT 还在服务端写/留锁,等一会儿再重试,而不是立刻放弃。
+            if (response.code == 423) {
+              locked = true
+              Log.w(
+                WebDavLogTag,
+                "put attempt=$attempt/${ladder.size} 423 Locked → wait ${LockRetryDelayMs}ms before retry url=$url",
+              )
+            } else if (!isTransientTransferCode(response.code)) {
               Log.w(WebDavLogTag, "put give-up (non-transient) attempt=$attempt code=${response.code} url=$url")
               return@withContext false
             }
@@ -113,12 +154,13 @@ class WebDavRepository(private val client: OkHttpClient) {
           lastReason = "${e::class.simpleName}: ${e.message}"
           Log.w(
             WebDavLogTag,
-            "put attempt=$attempt/${probeLadder.size} failed elapsed=${System.currentTimeMillis() - started}ms " +
+            "put attempt=$attempt/${ladder.size} failed elapsed=${System.currentTimeMillis() - started}ms " +
               "timeout=${timeoutSec}s $lastReason url=$url",
           )
         }
+        if (locked) delay(LockRetryDelayMs)
       }
-      Log.w(WebDavLogTag, "put give-up attempts=${probeLadder.size} last=$lastReason url=$url")
+      Log.w(WebDavLogTag, "put give-up attempts=${ladder.size} last=$lastReason url=$url")
       false
     }
 
@@ -244,5 +286,34 @@ class WebDavRepository(private val client: OkHttpClient) {
 
   companion object {
     const val WebDavLogTag = "BiliWebDav"
+
+    /** 超过该大小的 body 直接从 15s 档起步(见 [largeBodyLadder])。 */
+    private const val LargeBodyThresholdBytes = 4L * 1024 * 1024
+
+    /** 423 Locked 后等待锁/在途写入释放再重试。 */
+    private const val LockRetryDelayMs = 5_000L
+  }
+}
+
+/** 进度回调粒度:每写 64KB 报一次。 */
+private const val ProgressChunkBytes = 64 * 1024
+
+/** 带进度回调的 ByteArray 请求体:按 [ProgressChunkBytes] 分块写入,每块回调一次已写字节数。 */
+private class ProgressRequestBody(
+  private val bytes: ByteArray,
+  private val contentType: MediaType,
+  private val onProgress: (written: Long, total: Long) -> Unit,
+) : RequestBody() {
+  override fun contentType(): MediaType = contentType
+  override fun contentLength(): Long = bytes.size.toLong()
+  override fun writeTo(sink: BufferedSink) {
+    val total = bytes.size.toLong()
+    var offset = 0
+    while (offset < bytes.size) {
+      val n = minOf(ProgressChunkBytes, bytes.size - offset)
+      sink.write(bytes, offset, n)
+      offset += n
+      onProgress(offset.toLong(), total)
+    }
   }
 }

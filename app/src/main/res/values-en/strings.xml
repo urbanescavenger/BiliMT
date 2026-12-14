@@ -687,6 +687,8 @@
     <string name="settings_webdav_backup_running">Backing up…</string>
     <string name="settings_webdav_restore_running">Restoring…</string>
     <string name="settings_webdav_backup_success">Backup succeeded</string>
+    <string name="settings_webdav_uploading">Uploading</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
     <string name="settings_webdav_restore_success">Restored %1$d channels (incl. Piped config)</string>
     <string name="settings_webdav_failed">Operation failed: %1$s</string>
     <string name="settings_webdav_section">WebDAV backup</string>

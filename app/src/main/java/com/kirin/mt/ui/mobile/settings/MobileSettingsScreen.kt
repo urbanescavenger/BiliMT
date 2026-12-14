@@ -372,6 +372,8 @@ fun MobileSettingsScreen(
       onBackup = { cfg, items -> webdavBackupService.backup(cfg, items) },
       onRestore = { cfg, items -> webdavBackupService.restore(cfg, items) },
     )
+    // 日志上传进度弹窗(独立小 composable,避免高频进度更新触发整页重组)。
+    com.kirin.mt.ui.webdav.WebDavUploadProgressHost(webdavBackupService)
 
     // ===== IPTV 源 =====
     MobileIptvSection(

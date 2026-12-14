@@ -7,6 +7,9 @@ import com.kirin.mt.core.util.LogCatcherUtil
 import com.kirin.mt.core.youtube.YoutubeChannel
 import com.kirin.mt.core.youtube.YoutubeChannelStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -94,6 +97,11 @@ class WebDavBackupService(
   private val tvboxConfigFileName = "tvbox_config.json"
   /** 日志备份子目录。 */
   private val logsDir = "logs"
+
+  private val _uploadProgress = MutableStateFlow<WebDavUploadProgress?>(null)
+
+  /** 当前日志上传进度;null = 没有日志在上传。UI 订阅它以显示进度条/速度。 */
+  val uploadProgress: StateFlow<WebDavUploadProgress?> = _uploadProgress.asStateFlow()
 
   /** 备份:按所选项目子集上传(频道/Piped 配置/已看完列表/日志,同名覆盖),全部成功后删对应项目对应的本地日志。 */
   suspend fun backup(
@@ -271,7 +279,7 @@ class WebDavBackupService(
     repository.mkcol(logsDirUrl(config), config.username, config.password)
     logFiles.forEach { info ->
       val bytes = withContext(Dispatchers.IO) { info.file.readBytes() }
-      val ok = repository.put(logFileUrl(config, uploadedLogName(info)), config.username, config.password, bytes)
+      val ok = uploadLogFile(config, info, bytes)
       if (!ok) throw IOException("日志上传失败:${info.file.name}")
     }
     deleteBackedUpLogs(logFiles)
@@ -304,8 +312,52 @@ class WebDavBackupService(
       ensureReachable(config)
       repository.mkcol(logsDirUrl(config), config.username, config.password)
       val bytes = withContext(Dispatchers.IO) { info.file.readBytes() }
-      val ok = repository.put(logFileUrl(config, uploadedLogName(info)), config.username, config.password, bytes)
+      val ok = uploadLogFile(config, info, bytes)
       if (!ok) throw IOException("日志上传失败:${info.file.name}")
+    }
+  }
+
+  /**
+   * 上传单个日志并推送 [uploadProgress](文件名/已写/总量/速度)。速度按 [UploadSpeedSampleMs]
+   * 窗口采样;每次重试从 0 重新报(整包重传)。结束时无论成败都清空进度。
+   */
+  private suspend fun uploadLogFile(
+    config: WebDavConfig,
+    info: LogCatcherUtil.LogFileInfo,
+    bytes: ByteArray,
+  ): Boolean {
+    val name = uploadedLogName(info)
+    val total = bytes.size.toLong()
+    var lastMs = System.currentTimeMillis()
+    var lastBytes = 0L
+    var lastEmitMs = 0L
+    var speed = 0L
+    _uploadProgress.value = WebDavUploadProgress(name, 0L, total, 0L)
+    return try {
+      repository.put(logFileUrl(config, name), config.username, config.password, bytes) { written, size ->
+        val now = System.currentTimeMillis()
+        if (written == 0L) {
+          lastMs = now
+          lastBytes = 0L
+          lastEmitMs = now
+          speed = 0L
+          _uploadProgress.value = WebDavUploadProgress(name, 0L, size, 0L)
+        } else {
+          val dt = now - lastMs
+          if (dt >= UploadSpeedSampleMs || written >= size) {
+            if (dt > 0L) speed = ((written - lastBytes) * 1000L / dt).coerceAtLeast(0L)
+            lastMs = now
+            lastBytes = written
+          }
+          // 64KB 一次回调在快链路上可达几十次/秒,UI 侧限到 ~5 次/秒,完成时必发。
+          if (written >= size || now - lastEmitMs >= UploadProgressEmitMs) {
+            lastEmitMs = now
+            _uploadProgress.value = WebDavUploadProgress(name, written, size, speed)
+          }
+        }
+      }
+    } finally {
+      _uploadProgress.value = null
     }
   }
 
@@ -357,3 +409,9 @@ class WebDavBackupService(
 
   private fun trimTrailingSlash(url: String): String = url.trimEnd('/')
 }
+
+/** 上传速度采样窗口:每 500ms 用「本窗口新增字节 / 窗口时长」算一次瞬时速度。 */
+private const val UploadSpeedSampleMs = 500L
+
+/** 进度推给 UI 的最小间隔,避免快链路上几十次/秒的重组。 */
+private const val UploadProgressEmitMs = 200L

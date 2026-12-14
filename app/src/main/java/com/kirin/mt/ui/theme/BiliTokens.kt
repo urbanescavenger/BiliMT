@@ -131,6 +131,8 @@ object BiliSizing {
   val AccountProfileVipBadgeSize = 34.dp
   val SettingsAccountRowHeight = 72.dp
   val SettingsAccountChevronSize = 24.dp
+  /** WebDAV 上传进度弹窗宽度(TV/移动端共用)。 */
+  val UploadProgressDialogWidth = 320.dp
   val ContentPadding = 16.dp
   val VideoCardWidth = 248.dp
   const val VideoGridColumns = 4

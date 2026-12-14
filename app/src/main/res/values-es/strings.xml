@@ -672,6 +672,8 @@
     <string name="settings_webdav_backup_running">Haciendo copia…</string>
     <string name="settings_webdav_restore_running">Restaurando…</string>
     <string name="settings_webdav_backup_success">Copia de seguridad correcta</string>
+    <string name="settings_webdav_uploading">Subiendo</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
     <string name="settings_webdav_restore_success">Restauración correcta; %1$d canales en total (incluida la configuración de Piped)</string>
     <string name="settings_webdav_failed">Operación fallida: %1$s</string>
     <string name="settings_webdav_section">Copia de seguridad WebDAV</string>

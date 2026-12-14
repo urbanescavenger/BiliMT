@@ -741,6 +741,8 @@ fun BiliTvApp(
           false
         },
     ) {
+      // 日志上传进度(DAV 备份):独立 Dialog 窗口,不影响焦点/布局。
+      com.kirin.mt.ui.webdav.WebDavUploadProgressHost(webdavBackupService)
       if (visiblePlaybackRequest == null) {
         Box(modifier = Modifier.fillMaxSize()) {
         Box(
