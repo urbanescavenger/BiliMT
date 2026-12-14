@@ -257,3 +257,45 @@ fallback）；②NewPipe `LOGIN_REQUIRED` 第一发即短路并抛 `YoutubePlayb
 **若再复现，判别出口 vs 处理**：①同进程等 60s 重试：能过 ⇒ 窗口型冷却（处理/节奏），不是节点；
 ②立刻杀进程重开：能过/不过可区分进程内 NewPipe visitor/token 状态；③换出口节点对照。要彻底
 把出口钉死，需在**失败时**也记录该次请求的出口 IP（当前日志只有成功的 SABR URL 带 `ip=`）。
+
+
+## 11. 2026-12-14 release/debug 同机同节点对照：被标记的是 visitor 身份
+
+同一台 SM-S9480、同一个 VPN 节点、几乎同一时间，两个包的结果完全不同：
+
+| 时间 | 包 | visitor（cookieV1L） | 结果 |
+|---|---|---|---|
+| 15:51:15 | debug dev.r2413 | `CgtiOHc5dXR5WHc3USjQv_7Y`（新） | VISIONOS direct 成功 |
+| 15:52:57 | release alpha.10 | `b5y4KGYmz7Q`（长期复用） | `LOGIN_REQUIRED` |
+| 15:54:19 | debug dev.r2413 | `Cgt1LWRGSm11Z1YtQSipwf7Y`（新） | VISIONOS direct 成功 |
+
+release 是在两次 debug 成功**中间**失败的 ⇒ 不是出口 IP、也不是时间窗口，差异只剩应用自己
+持久化的 visitor 身份。debug 包 WebView cookie 为空（`YtBrowserSession visitorData=NONE`），
+每个进程生成新 visitor；release 一直复用 `b5y4KGYmz7Q`，被 YouTube bot 闸打了标。
+
+**处置（P11-357）**：`BiliTvApplication.onCreate` 每次进程启动 `removeAllCookies + flush`，
+下一个会话重新生成 visitor；播放会话内不换（visitor 是 PO token / SABR 会话 / cookie 的绑定
+锚点，会话中途换会 status=3/RELOAD）。B 站登录态在 `SessionStore`，不受影响。
+
+## 12. 2026-12-14 简介加载失败：详情与播放的数据源分裂
+
+`logs_live_20261214_163422.log`（dev.r2414）：
+
+```
+16:31:59.161  getVideoDetail → WEB /player, poTokenArg=null
+16:31:59.546  200
+16:31:59.547  renderer=false keys=N/A（无 microformat，也没有 videoDetails）
+16:31:59.555  /player client=VISION_OS（播放解析）→ 22 格式，成功
+16:32:27~31   /next（评论）→ 成功
+```
+
+简介走 `YoutubeRepository.getVideoDetail` 的 WEB 无 token `/player`，被匿名闸降级后返回
+200 但无 `videoDetails`；而播放走 VISIONOS `/player`、评论走 `/next`，都不受影响 ⇒
+「视频/评论正常、只有简介失败」。
+
+**LibreTube 对照**：`NewPipeMediaServiceRepository.getStreams` 只调一次 `StreamInfo.getInfo`，
+`description=resp.description.content`，播放与简介同源，不存在这种分裂。
+
+**处置（P11-358）**：`getVideoDetail` 先发 `client=VISION_OS, useGapis=true` 的 `/player`，
+失败/无 `videoDetails` 再落 NewPipe `StreamInfo.getInfo`（title/description/uploadDate/头像）；
+WEB 无 token 那条不再作为来源。

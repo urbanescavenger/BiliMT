@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0-alpha.12](#v400-alpha12)
 - [v4.0.0-alpha.11](#v400-alpha11)
 - [v4.0.0-alpha.10](#v400-alpha10)
 - [v4.0.0-alpha.9](#v400-alpha9)
@@ -434,6 +435,68 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.0-alpha.12
+
+**YouTube 失败路径 / 访客身份 / 简介来源 + WebDAV 上传进度（P11-355 ~ P11-358）**
+
+### 解析链取消与 bot 拦截（P11-355）
+
+**现象**：12-14 真机上用户退出播放后，已取消的解析链仍打印 `fallback OkHttp` 并继续走兜底；
+同时 NewPipe 的 `LOGIN_REQUIRED` 只进日志，最终错误退化成 `YouTube no decodable video/audio formats`，
+屏幕上看不到「bot 拦截」，看起来像解码器坏了。
+
+**修复**：
+- `runCatching` 不再吞 `CancellationException`（新增 `runCatchingCancellable`），`postPlayer` 改
+  `try/catch` 并在入口 `ensureActive()`；被 composition 取消后立即停，不再发 fallback 请求。
+- NewPipe `getInfo` 的失败原因写回 `lastError`；主链第一发命中 `LOGIN_REQUIRED` 就抛
+  `YoutubePlaybackBlockedException`，不再走 DASH/WEB last resort、也不再重复调 NewPipe。
+- 移动/TV 播放器映射为本地化「YouTube 拒绝匿名播放，请稍后重试或切换网络」。
+- `playable=OK` 但 adaptive/progressive 解析为 0 时也保留原因，避免再次退化成 no decodable。
+
+### 每次进程启动重建 YouTube visitor（P11-357）
+
+**对照**：同一台 SM-S9480、同一个 VPN 节点、几乎同一时间——release 包复用持久化
+`cookieV1L=b5y4KGYmz7Q` → `LOGIN_REQUIRED`；debug 包 WebView cookie 为空，每次进程生成新
+visitor（`Cgti…`/`Cgt1…`）→ 正常播放。被 YouTube bot 闸标记的是**长期复用的 visitor 身份**，
+不是出口 IP 本身。
+
+**修复**：`BiliTvApplication.onCreate` 调 `YoutubeSessionReset.resetOnProcessStart()`，
+`CookieManager.removeAllCookies + flush`；每次冷启动拿到新的 `VISITOR_INFO1_LIVE`。
+播放会话内保持同一 visitor（PO token / SABR / cookie 的绑定锚点），只在进程边界换。
+B 站登录态在 `SessionStore`，不受影响。
+
+### 简介加载失败（P11-358）
+
+**现象**：视频能播、评论能看，只有简介 Tab 失败。日志（`logs_live_20261214_163422.log`）：
+`getVideoDetail` 发 WEB 无 token `/player` 返回 200，但 `renderer=false keys=N/A`、没有
+`videoDetails` → `parseVideoDetail` 返回 null。同一时刻播放走 VISIONOS `/player` 成功、
+评论走 `/next` 成功。
+
+**修复**（对齐 LibreTube `getStreams` 的单一数据源思路）：
+1. 首选 VISIONOS `/player` + GAPIS（与当前能播的 direct arm 同源）；
+2. 失败/无 `videoDetails` → NewPipe `StreamInfo.getInfo`（title/description/uploadDate/头像）；
+3. 两者都失败才返回 null（UI 显示重试）。
+不再使用 WEB 无 token 的 `/player` 作为简介来源，并补 `videoDetails=true/false` 诊断日志。
+
+### WebDAV 日志上传进度/速度（P11-356）
+
+- `WebDavRepository.put` 增加 64KB 分块的进度回调；`WebDavBackupService` 用 `StateFlow` 推送
+  文件名/已传/总量/实时速度，TV 与移动端共用进度弹窗（200ms 限频）。
+- >4MB 的 body 从 15s/25s 档起步，不再先撞 8s；`423 Locked` 等 5s 重试，不再立即放弃。
+- 未做 gzip：会改变服务器上的日志格式，影响现有读取工具。
+
+### 备注
+
+- 真机验证：`logs_live_20261214_161354.log`（dev.r2413）两段播放均成功；第一段首次媒体连接
+  卡 25s 后由看门狗 auto-retry 恢复，属 158/bag 上行到 googlevideo 的偶发问题。
+- 云编译：`49246470907`（commit `2ab9d180`）通过。
+- 上游核对：`libre-tube/LibreTube` 自 2026-11-29 无新提交；`libre-tube/NewPipeExtractor`
+  pin `3e863d7c` 落后 dev 2 个提交（n-sig 解析、频道 tab），无 visionOS 相关变更；
+  FreeTube 为 googlevideo 5.2.0 补了 `partialSegments`（段内续传，对当前链路无必要）。
+- 12-14 的 export 复盘见 `docs/youtube-anonymous-client-probe.md` §10 / §11。
 
 ---
 
