@@ -139,6 +139,7 @@ import com.kirin.mt.core.model.VideoSummary
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.youtube.YoutubeLoadProgress
 import com.kirin.mt.core.youtube.YoutubeLoadStep
+import com.kirin.mt.core.youtube.YoutubePlaybackBlockedException
 import com.kirin.mt.core.youtube.YoutubeVideoDetail
 import com.kirin.mt.ui.mobile.feed.MobilePlaylistPickerDialog
 import com.kirin.mt.ui.mobile.downloads.MobileDownloadQualityDialog
@@ -1262,7 +1263,14 @@ fun MobilePlayerScreen(
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
-      playerState = MobilePlayerState.Failed(error.message.orEmpty())
+      // 2026-12-14:bot 闸不是"解码失败",不要把上游英文异常原样丢给用户。
+      playerState = MobilePlayerState.Failed(
+        if (error is YoutubePlaybackBlockedException) {
+          context.getString(R.string.player_error_youtube_blocked)
+        } else {
+          error.message.orEmpty()
+        },
+      )
       // alpha.49:加载失败,隐藏加载步骤提示。
       YoutubeLoadProgress.clear()
     }

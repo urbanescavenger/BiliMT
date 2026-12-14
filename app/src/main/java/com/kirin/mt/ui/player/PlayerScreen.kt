@@ -129,6 +129,7 @@ import com.kirin.mt.core.storage.HongguoHistoryEntry
 import com.kirin.mt.core.youtube.YoutubeHistoryStore
 import com.kirin.mt.core.youtube.YoutubeLoadProgress
 import com.kirin.mt.core.youtube.YoutubeLoadStep
+import com.kirin.mt.core.youtube.YoutubePlaybackBlockedException
 import com.kirin.mt.core.youtube.sabr.SabrAwareDataSourceFactory
 import com.kirin.mt.core.youtube.sabr.SabrStreamRegistry
 import com.kirin.mt.core.youtube.sabr.media.HeightAwareAdaptiveTrackSelectionFactory
@@ -2411,13 +2412,25 @@ fun PlayerScreen(
       throw error
     } catch (error: Exception) {
       Log.e(PlayerPlaybackLogTag, "playback launch failed: ${error.message}", error)
-      PlayerScreenState.Failed(error.message.orEmpty())
+      PlayerScreenState.Failed(
+        if (error is YoutubePlaybackBlockedException) {
+          context.getString(R.string.player_error_youtube_blocked)
+        } else {
+          error.message.orEmpty()
+        },
+      )
     }
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
       Log.e(PlayerPlaybackLogTag, "playback launch failed: ${error.message}", error)
-      playerState = PlayerScreenState.Failed(error.message.orEmpty())
+      playerState = PlayerScreenState.Failed(
+        if (error is YoutubePlaybackBlockedException) {
+          context.getString(R.string.player_error_youtube_blocked)
+        } else {
+          error.message.orEmpty()
+        },
+      )
     } finally {
       playbackLaunchJob = null
     }

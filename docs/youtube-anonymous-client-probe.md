@@ -218,3 +218,42 @@ stall 一次、360p 起播），换更快的干净节点可改善。
 Xray `domainStrategy: UseIPv4` / freedom 出站 sockopt，或换节点）；②这类临时 bot 拦截通常
 几十分钟~数小时后自解，期间不要高频重试；③WEB-SABR 优先档有 WebView 冷启冻结风险，先小范围验；
 ④代码层「NewPipe LOGIN_REQUIRED → WEB /player SABR」兜底需单独评估，勿在未验证前替换主链。
+
+
+## 10. 2026-12-14 手机（SM-S9480）复盘：同一出口 2 分钟内「不能播 → 重开能播」
+
+**现场**：`logs_live_20261214_122414.log` / `logs_live_20261214_132639.log`（alpha.10，同一视频
+`fSCrLx0qzv4`）。12:22:39~12:24:09 两次点播放：
+
+- VISIONOS direct `LOGIN_REQUIRED` ×3；
+- NewPipe `getInfo` `LOGIN_REQUIRED` ×6（12:23:16 / 12:23:18 / 12:23:56 / 12:24:00 / 12:24:03 / 12:24:07）；
+- 最后一条 WEB `/player`：`playable=OK rawAdaptive=30 parsedAdaptive=0 firstUrl=EMPTY sabrUrl=present`
+  —— 只有 SABR URL、没有一条可用直链，代码因此把 `havePlayable` 置真，最终错误退化为
+  `YouTube no decodable video/audio formats`（UI 原样显示，用户看到的 "decode no data"）。
+
+12:24:24 旧进程被杀（`LogCatcher: live recording reader failed`），12:24:41 新进程启动；
+12:24:46 VISIONOS 仍 `LOGIN_REQUIRED`，但 12:24:55 NewPipe 的 `/player` 成功，
+12:24:56 `NewPipe SABR harvest videoFormats=12` → `SABR playback ready`，一直播到 13:26。
+
+**跨重启没有变的东西**（这是判据核心）：
+
+- `YtBrowserSession visitorData=b5y4KGYmz7Q`，重开前后完全一致（WebView cookie 持久化）；
+- 成功会话 `sabrUrl` 的 `ip=2a12:a301:2006::10ea`，与 12-13 20:44 直连正常播放时同一出口；
+- 两次都经本地代理 `127.0.0.1:10808`，app 版本同为 alpha.10。
+
+⇒ **这次不能归因于「代理节点被永久封」**：同一 IP/同一 visitorData 在 48 秒后 NewPipe 就通过了；
+同一时刻 VISIONOS 仍被拒 ⇒ 拦截是 **(出口 IP × 客户端 × 请求节奏)** 的组合，visionOS 客户端级的
+封禁（§9）与 NewPipe 这种窗口型拦截是两回事。
+
+**与「我们的处理」有关的部分**：旧进程 2 分钟内发了 11 次 `/player`、9 次 `LOGIN_REQUIRED`——
+失败链会重复调 NewPipe（SABR 主链 + DASH 兜底 + WEB last resort 又各调一次），越重试越续上
+拦截窗口；12:24:07 最后一次失败后请求流停止 48s，12:24:55 第一发 NewPipe 就过。这与 §9 的
+「不要高频重试」一致，说明**节奏是重要变量**，不是单纯的节点问题。
+
+**处置**（P11-355）：①`runCatching` 不再吞 `CancellationException`（被打断的链立即停，不再走
+fallback）；②NewPipe `LOGIN_REQUIRED` 第一发即短路并抛 `YoutubePlaybackBlockedException`，
+不再走 DASH/WEB/重复 getInfo；③UI 显示本地化「YouTube 拒绝匿名播放，请稍后重试或切换网络」。
+
+**若再复现，判别出口 vs 处理**：①同进程等 60s 重试：能过 ⇒ 窗口型冷却（处理/节奏），不是节点；
+②立刻杀进程重开：能过/不过可区分进程内 NewPipe visitor/token 状态；③换出口节点对照。要彻底
+把出口钉死，需在**失败时**也记录该次请求的出口 IP（当前日志只有成功的 SABR URL 带 `ip=`）。

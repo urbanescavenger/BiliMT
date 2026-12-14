@@ -344,6 +344,7 @@
     <string name="player_failed_with_message">播放載入失敗。%1$s</string>
     <string name="player_error_missing_cid">未能取得影片 CID</string>
     <string name="player_error_empty_tracks">播放介面未返回可用音影片軌</string>
+    <string name="player_error_youtube_blocked">YouTube 拒絕匿名播放，請稍後重試或切換網絡</string>
     <string name="player_control_episodes">選集</string>
     <string name="player_control_play">播放</string>
     <string name="player_control_pause">暫停</string>

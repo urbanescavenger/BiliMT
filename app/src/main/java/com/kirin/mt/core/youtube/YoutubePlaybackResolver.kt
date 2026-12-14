@@ -32,8 +32,11 @@ import com.kirin.mt.core.youtube.newpipe.NewPipePoTokenGenerator
 import com.kirin.mt.core.youtube.piped.PipedClient
 import com.kirin.mt.core.youtube.piped.PipedStreams
 import com.kirin.mt.core.youtube.piped.PipedStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -148,6 +151,18 @@ class YoutubePlaybackResolver(
     val videoId = request.bvid
     var lastError: String? = null
     var havePlayable = false
+    // 2026-12-14:NewPipe 的 LOGIN_REQUIRED 此前只进日志、被 runCatching 吞成 null,最终错误因此
+    // 退化成「no decodable」(真机 12:22~12:24 现场)。这里把它留作最终错误文案,并让本 resolve
+    // 在第一次撞上 bot 闸后不再重复调 NewPipe——同一 IP 上继续重试只会延长拦截窗口。
+    var botBlocked = false
+    fun noteNewPipeFailure(e: Throwable) {
+      val reason = e.message?.takeIf { it.isNotBlank() }
+      if (reason != null) lastError = reason
+      if (isBotBlockedReason(reason)) botBlocked = true
+    }
+    fun throwIfBotBlocked() {
+      if (botBlocked) throw YoutubePlaybackBlockedException(lastError ?: "YouTube LOGIN_REQUIRED")
+    }
 
     // P11-126:剩余预算。deadlineMs<=0 视为不限(移动端与既有调用点不传 → 行为与今天完全一致)。
     fun remainingMs(): Long = if (deadlineMs <= 0L) Long.MAX_VALUE else (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -171,7 +186,7 @@ class YoutubePlaybackResolver(
     if (directArm != null) {
       val (armClient, armGapis) = directArm
       val armLabel = armClient.name.replace("_", "")
-      val directInfo = runCatching {
+      val directInfo = runCatchingCancellable {
         buildPlaybackInfoFromDirect(
           videoId, armLabel, armClient, armGapis,
           codecCapability, codecPreference, request, youtubeDefaultQuality, youtubeStartQuality,
@@ -204,7 +219,7 @@ class YoutubePlaybackResolver(
       val cfg = appSettingsStore.settings.first()
       if (cfg.youtubeUsePiped) {
         val instance = cfg.pipedInstanceUrl.ifBlank { DEFAULT_PIPED_INSTANCE }
-        val piped = runCatching { pipedClient.fetchStreams(videoId, instance) }.getOrNull()
+        val piped = runCatchingCancellable { pipedClient.fetchStreams(videoId, instance) }.getOrNull()
         if (piped != null &&
           !piped.serverAbrStreamingUrl.isNullOrBlank() &&
           !piped.videoPlaybackUstreamerConfig.isNullOrBlank()
@@ -381,7 +396,7 @@ class YoutubePlaybackResolver(
       )
     }
     if (webSabrFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
-      val webSabr = runCatching {
+      val webSabr = runCatchingCancellable {
         buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
       }.onFailure {
         // P11-125:这条链整条包 runCatching——不落证就等于「失败且不知道为什么」。
@@ -418,12 +433,16 @@ class YoutubePlaybackResolver(
     // youtubeDeliveryPriority=Dash(用户设「DASH 优先」):先走 DASH 自合成兜底,成功直接返回;失败才落 SABR。
     // 逃生通道——慢 SABR 首段(googlevideo 服务器 >10s 才送首段)会被 8s stall 看门狗误判完整重建。
     if (dashFirst) {
-      val dashFirstRes = runCatching { buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality) }.getOrNull()
+      val dashFirstRes = runCatchingCancellable {
+        buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+      }.getOrNull()
       if (dashFirstRes != null) {
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
         Log.i(Tag, "NewPipe-first(DASH 优先) → DASH/HLS playback ready: videoId=$videoId → ${if (dashFirstRes.remoteHlsManifestUrl != null) "HLS" else "DASH"}")
         return@withContext dashFirstRes
       }
+      // 2026-12-14:bot 闸命中即短路——同一 IP 上继续 DASH/SABR 重试只会延长拦截窗口。
+      throwIfBotBlocked()
     }
     val np = if (SabrStreamRegistry.reloadCount(videoId) > 0) {
       Log.w(Tag, "SABR dead-loop guard: videoId=$videoId 已 RELOAD(reloadCount=${SabrStreamRegistry.reloadCount(videoId)})→ 跳过重建,直接 DASH/HLS 兜底")
@@ -434,8 +453,12 @@ class YoutubePlaybackResolver(
       buildSabrSessionFromNewPipe(
         videoId, poToken, youtubeDefaultQuality, youtubeStartQuality,
         preferredAudioTrackId = request.preferredAudioTrackId,
+        onFailure = ::noteNewPipeFailure,
       )
     }
+    // 2026-12-14:主链第一次 getInfo 就被 bot 闸拒 → 立即停,不再走 DASH 兜底/WEB last resort
+    // (它们要么再调同一个 getInfo,要么只回 SABR-only 响应,都是白打请求)。
+    throwIfBotBlocked()
     if (np != null) {
       YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
       val sabrClient = SabrClient(httpClient)
@@ -484,7 +507,7 @@ class YoutubePlaybackResolver(
           (SabrStreamRegistry.isDashFallbackFailed(videoId) ||
             (SabrStreamRegistry.reloadCount(videoId) > 0 && poToken != null))
       if (webSabrDue) {
-        val webSabr = runCatching {
+        val webSabr = runCatchingCancellable {
           buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
         }.onFailure {
           // P11-125:同上——兜底段失败也必须留证。
@@ -498,15 +521,18 @@ class YoutubePlaybackResolver(
         }
         SabrStreamRegistry.markWebSabrFailed(videoId)
         Log.w(Tag, "WEB-SABR 兜底未产出 → 落 DASH 兜底(探针取证随行)")
-        runCatching { probeWebDashChain(videoId, poToken, signatureTimestamp) }
+        runCatchingCancellable { probeWebDashChain(videoId, poToken, signatureTimestamp) }
           .onFailure { Log.w(Tag, "P11-101 probe threw: ${it.message}") }
       }
-      val npDash = runCatching { buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality) }.getOrNull()
+      val npDash = runCatchingCancellable {
+        buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+      }.getOrNull()
       if (npDash != null) {
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
         Log.i(Tag, "NewPipe-first → DASH/HLS 兜底 playback ready: videoId=$videoId → ${if (npDash.remoteHlsManifestUrl != null) "HLS" else "DASH"}")
         return@withContext npDash
       }
+      throwIfBotBlocked()
     }
     Log.w(Tag, "NewPipe-first 全空(SABR+DASH 兜底均失败)→ 落 WEB /player last resort(classic WEB SABR reload-closure / classic DASH)")
 
@@ -535,7 +561,12 @@ class YoutubePlaybackResolver(
     while (clientIdx < clients.size) {
       val client = clients[clientIdx]
       clientIdx++
-      val player = runCatching { postPlayer(videoId, client = client, poToken = poToken, signatureTimestamp = signatureTimestamp) }.getOrNull()
+      currentCoroutineContext().ensureActive()
+      val playerResult = runCatchingCancellable {
+        postPlayer(videoId, client = client, poToken = poToken, signatureTimestamp = signatureTimestamp)
+      }
+      playerResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { lastError = it }
+      val player = playerResult.getOrNull()
       if (!player.isPlayable()) {
         val status = player?.obj("playabilityStatus")?.stringOrNull("status")
         val reason = player?.playabilityReason()
@@ -543,7 +574,7 @@ class YoutubePlaybackResolver(
         // LOGIN_REQUIRED(bot 检测)→ 立即短路,不回退(对齐 FreeTubeAndroid L517-519)。
         if (status == "LOGIN_REQUIRED") {
           Log.w(Tag, "player $client LOGIN_REQUIRED (bot) → short-circuit, no fallback (videoId=$videoId reason=$reason)")
-          throw YoutubeApiException(0, "", "YouTube playback blocked: $reason")
+          throw YoutubePlaybackBlockedException("YouTube playback blocked: $reason")
         }
         // 年龄限制 → 追加 WEB_EMBEDDED 回退(对齐 FreeTubeAndroid L476 只认 'Sign in to confirm your age')。
         if (client == InnerTubeClient.Client.WEB && reason == "Sign in to confirm your age") {
@@ -565,6 +596,11 @@ class YoutubePlaybackResolver(
       allAdaptive += adaptive
       allCombined += (adaptive + progressive).filter { it.kind == Kind.Video && it.combined }
       Log.i(Tag, "$client formats: adaptive=${adaptive.size} progressive=${progressive.size}")
+      // 2026-12-14:playable=OK 但一条 url/cipher 都解析不出(新版 YouTube 对匿名请求只回
+      // serverAbrStreamingUrl)。此前这被当成"成功",最终错误退化成 no decodable;保留原因供最终报错。
+      if (adaptive.isEmpty() && progressive.isEmpty()) {
+        lastError = lastError ?: "$client playable=OK but adaptive/progressive 无 url/cipher(SABR-only)"
+      }
       // 诊断:dump streamingData 原始结构,定位 adaptive=0 是「token 没被应用(有 adaptive 但 url 空)」
       // 还是「guest 不给 adaptive(无 adaptiveFormats)」。§6.7 row 25。
       val rawAdaptive = streamingData.array("adaptiveFormats") ?: emptyList()
@@ -641,7 +677,7 @@ class YoutubePlaybackResolver(
           SabrStreamRegistry.resetReloadCount(videoId)
           val reloadCount = SabrStreamRegistry.reloadCount(videoId)
           Log.i(Tag, "SABR reload path: videoId=$videoId reload#$reloadCount tokenLen=${reloadToken.length}")
-          val rp = runCatching { buildSabrSessionFromReloadPlayer(videoId, reloadToken, poToken, youtubeDefaultQuality) }.getOrNull()
+          val rp = runCatchingCancellable { buildSabrSessionFromReloadPlayer(videoId, reloadToken, poToken, youtubeDefaultQuality) }.getOrNull()
           if (rp != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
             val sabrClient = SabrClient(httpClient)
@@ -667,7 +703,9 @@ class YoutubePlaybackResolver(
           // alpha.88:RELOAD 闭环兜底(对齐 LibreTube SABR RELOAD 崩后落 streams.dash)——用 NewPipe getInfo
           // 的 dashMpdUrl(android streamingData manifest)直喂 DashMediaSource,≤1080p。
           // alpha.90:Phase 0 取证 dashMpdUrl 恒空 → 实际走 hlsUrl(visionOS Apple 平台原生 HLS)次选兜底。
-          val dashInfo = runCatching { buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality) }.getOrNull()
+          val dashInfo = runCatchingCancellable {
+            buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+          }.getOrNull()
           if (dashInfo != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
             val kind = if (dashInfo.remoteHlsManifestUrl != null) "HLS" else "DASH"
@@ -675,6 +713,7 @@ class YoutubePlaybackResolver(
             Log.i(Tag, "SABR reload → $kind 兜底 playback ready: videoId=$videoId manifest=${len}B → 远程 $kind")
             return@withContext dashInfo
           }
+          throwIfBotBlocked()
           Log.w(Tag, "DASH/HLS 兜底均空(dashMpdUrl+hlsUrl 无 manifest)→ 落常规 NewPipe harvest(会 RELOAD,但已无其它出口)")
         }
         val raws = rawAdaptive.mapNotNull { it as? JsonObject }
@@ -738,6 +777,7 @@ class YoutubePlaybackResolver(
           val npResult = buildSabrSessionFromNewPipe(
             videoId, poToken, youtubeDefaultQuality, youtubeStartQuality,
             preferredAudioTrackId = request.preferredAudioTrackId,
+            onFailure = ::noteNewPipeFailure,
           )
           if (npResult != null) {
             sabrSession = npResult.session
@@ -748,7 +788,9 @@ class YoutubePlaybackResolver(
             // alpha.90:NewPipe 无 SABR 数据时,getInfo 仍可能给 hlsUrl(visionOS Apple 平台原生 HLS 交付)→ 走
             // HLS 兜底,而非落已死的 classic n-decrypt(plasma WASM 致 n-decrypt 结构性失效)。复用 [buildDashFallbackFromNewPipe]
             //(内部再 getInfo 取 dashMpdUrl/hlsUrl,优先 DASH、次选 HLS)。两路均空才落 L399 classic。
-            val noSabrFallback = runCatching { buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality) }.getOrNull()
+            val noSabrFallback = runCatchingCancellable {
+              buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+            }.getOrNull()
             if (noSabrFallback != null) {
               YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
               val kind = if (noSabrFallback.remoteHlsManifestUrl != null) "HLS" else "DASH"
@@ -757,6 +799,7 @@ class YoutubePlaybackResolver(
               return@withContext noSabrFallback
             }
           }
+          throwIfBotBlocked()
           if (sabrSession != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
             val sabrClient = SabrClient(httpClient)
@@ -789,7 +832,9 @@ class YoutubePlaybackResolver(
     // 对齐 FreeTubeAndroid:不再发无 token 诊断探针(§6.7 row 65)——纯诊断,poToken != null 时必发,
     // 直接翻倍 /player 请求量,放大 bot 特征。删掉后每视频只发 1 次 WEB /player(带 token)。
     if (!havePlayable) {
-      throw YoutubeApiException(0, "", "YouTube playback blocked: ${lastError ?: "no streamingData"}")
+      val reason = lastError
+      if (isBotBlockedReason(reason)) throw YoutubePlaybackBlockedException(reason!!)
+      throw YoutubeApiException(0, "", "YouTube playback blocked: ${reason ?: "no streamingData"}")
     }
 
     val videoCandidates = allAdaptive.filter { it.kind == Kind.Video && !it.combined }
@@ -841,7 +886,11 @@ class YoutubePlaybackResolver(
         )
       }
     }
-    throw YoutubeApiException(0, "", "YouTube no decodable video/audio formats")
+    // 2026-12-14:把真实原因带进最终错误。此前上游 LOGIN_REQUIRED 被吞掉,这里只剩
+    // "no decodable"(真机 UI 就是这么显示的),看起来像解码器坏了。
+    val reason = lastError
+    if (isBotBlockedReason(reason)) throw YoutubePlaybackBlockedException(reason!!)
+    throw YoutubeApiException(0, "", "YouTube no decodable video/audio formats" + (reason?.let { " ($it)" } ?: ""))
   }
 
   private fun buildInfo(
@@ -1005,9 +1054,15 @@ class YoutubePlaybackResolver(
     // 再吞一层,结果只剩一句 "WEB /player failed → abort",连 message 都没有。
     // 「1ms 内瞬时抛错」(会话数据/参数/WebView 状态)与「30s 网络超时」修法完全不同,故先落证再抛。
     val startedAt = System.currentTimeMillis()
-    return runCatching {
+    // 2026-12-14:协程取消必须原样重抛。此前这里用 runCatching,它会把 CancellationException
+    // (真机 "The coroutine scope left the composition")当成普通失败,于是已离开 composition 的
+    // 解析链还要再打一发 OkHttp 兜底——取消信号被"覆盖"成一次新请求。
+    currentCoroutineContext().ensureActive()
+    return try {
       innerTubeClient.postJson("/player", payload, client = client, poToken = poToken, viaWebView = useWebView, contextOverride = contextOverride, cookieOverride = cookieOverride, visitorOverride = visitorOverride, uaOverride = uaOverride)
-    }.getOrElse { e ->
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
       val costMs = System.currentTimeMillis() - startedAt
       if (useWebView) {
         Log.w(Tag, "postPlayer $client viaWebView failed after ${costMs}ms (${e::class.simpleName}: ${e.message}) → fallback OkHttp viaWebView=false", e)
@@ -1300,10 +1355,15 @@ class YoutubePlaybackResolver(
      * 此前这条主链**完全不看它**(签名里就没有 request)⇒ 「SABR 优先」档位下切轨恒无效。
      */
     preferredAudioTrackId: String? = null,
+    /** 失败原因回调:resolve 用它把 LOGIN_REQUIRED 留作最终错误文案(2026-12-14)。 */
+    onFailure: ((Throwable) -> Unit)? = null,
   ): NewPipeSabrResult? {
+    // getInfo 是阻塞网络调用,协程取消不会打断它——取消后不要再发起新请求。
+    currentCoroutineContext().ensureActive()
     val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         Log.w(Tag, "NewPipe getInfo failed: ${it.message}")
+        onFailure?.invoke(it)
         return null
       }
     val sabrUrlRaw = info.serverAbrStreamingUrl
@@ -1635,7 +1695,7 @@ class YoutubePlaybackResolver(
     var sd: ReloadSabrData? = null
     var usedWeb = false
     if (webPoToken != null) {
-      val webPlayer = runCatching { innerTubeClient.postWebPlayerReload(videoId, reloadToken, webPoToken) }
+      val webPlayer = runCatchingCancellable { innerTubeClient.postWebPlayerReload(videoId, reloadToken, webPoToken) }
         .getOrElse {
           Log.w(Tag, "WEB player reload failed: ${it.message} → visionOS fallback")
           null
@@ -1659,7 +1719,7 @@ class YoutubePlaybackResolver(
 
     // 3) WEB 失败/空 → visionOS reload 兜底(诊断对照;对受保护视频大概率也空)。
     if (sd == null) {
-      val vp = runCatching { innerTubeClient.postVisionOsPlayerReload(videoId, reloadToken) }
+      val vp = runCatchingCancellable { innerTubeClient.postVisionOsPlayerReload(videoId, reloadToken) }
         .getOrElse {
           Log.w(Tag, "visionOS player reload failed: ${it.message} → fallback")
           return null
@@ -1770,7 +1830,7 @@ class YoutubePlaybackResolver(
    */
   private suspend fun probeWebDashChain(videoId: String, poToken: String?, signatureTimestamp: Int?) {
     // ① attested WEB /player
-    val player = runCatching {
+    val player = runCatchingCancellable {
       postPlayer(videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp)
     }.getOrNull()
     if (player == null) {
@@ -1861,7 +1921,7 @@ class YoutubePlaybackResolver(
             cpn = queryParam(sabrData.sabrUrl, "cpn").orEmpty(),
             videoFormats = videoFormats,
           )
-          val result = runCatching {
+          val result = runCatchingCancellable {
             SabrClient(httpClient).fetch(session, SabrFetchRequest(isInit = true, streamType = SabrStreamType.VIDEO, videoItag = session.videoFormatId.itag))
           }.getOrNull()
           when (result) {
@@ -1941,10 +2001,15 @@ class YoutubePlaybackResolver(
     // P11-342 对齐:起播画质(P11-173 口径)——此前本臂缺这层且 Auto 取最高档(真机两直链档
     // 恒 2160 同款旧口径),DASH 优先档一并补齐。
     youtubeStartQuality: YoutubeStartQuality = YoutubeStartQuality.Q480,
+    /** 失败原因回调:resolve 用它把 LOGIN_REQUIRED 留作最终错误文案(2026-12-14)。 */
+    onFailure: ((Throwable) -> Unit)? = null,
   ): PlaybackInfo? {
+    // getInfo 是阻塞网络调用,协程取消不会打断它——取消后不要再发起新请求。
+    currentCoroutineContext().ensureActive()
     val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         Log.w(Tag, "兜底: NewPipe getInfo failed: ${it.message}")
+        onFailure?.invoke(it)
         return null
       }
     val resolvedDuration = if (durationMs > 0) durationMs else info.duration * 1000L
@@ -2140,7 +2205,7 @@ class YoutubePlaybackResolver(
       put("racyCheckOk", true)
     }
     val startedAt = System.currentTimeMillis()
-    val player = runCatching {
+    val player = runCatchingCancellable {
       innerTubeClient.postJson("/player", payload, client = client, useGapis = useGapis)
     }.getOrElse {
       Log.w(
@@ -2645,7 +2710,7 @@ class YoutubePlaybackResolver(
       harvestProbes.remove(videoId)
       return null
     }
-    var cap = runCatching { harvester.harvest(videoId, startMs = startMs, timeoutMs = firstBudget) }.getOrNull()
+    var cap = runCatchingCancellable { harvester.harvest(videoId, startMs = startMs, timeoutMs = firstBudget) }.getOrNull()
     if (cap == null) {
       // P11-118d:首次(冷)harvest 要把 WebView 从零建起来 + 加载真实首页建立上下文,常常吃不进
       // 窗口(r1956 真机:第一次 `NO CAPTURE after 40009ms`,而紧接着的重试只花 1932ms)。这里就地补一次
@@ -2659,7 +2724,7 @@ class YoutubePlaybackResolver(
       } else if (retryBudget < MinHarvestAttemptMs) {
         Log.w(Tag, "P11-118 harvest: 重试预算只够 ${retryBudget}ms(< ${MinHarvestAttemptMs}ms)→ 不重试")
       } else {
-        cap = runCatching { harvester.harvest(videoId, startMs = startMs, timeoutMs = retryBudget) }.getOrNull()
+        cap = runCatchingCancellable { harvester.harvest(videoId, startMs = startMs, timeoutMs = retryBudget) }.getOrNull()
       }
     }
     val ms = System.currentTimeMillis() - t0
@@ -2986,7 +3051,7 @@ class YoutubePlaybackResolver(
         "cookie=${innerTubeClient.currentSessionCookies().length}B " +
         "ua=${InnerTubeClient.Client.WEB.userAgent.take(40)} forceOkHttp=true",
     )
-    val player = runCatching {
+    val player = runCatchingCancellable {
       postPlayer(
         videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp,
         // P11-127:四个 override 全撤(桌面身份下线),/player 用会话默认的移动身份。
@@ -3767,4 +3832,29 @@ class YoutubePlaybackResolver(
       origin = "https://www.youtube.com",
     )
   }
+}
+
+/**
+ * `runCatching` 会连 CancellationException 一起吞掉。解析链随 composition 被取消后,必须立即停下;
+ * 否则已取消的协程会继续走 fallback(2026-12-14 真机:WebView 取流被取消后仍打印 fallback 并继续
+ * 整条兜底链,取消被"覆盖"成一次普通失败)。
+ */
+private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> =
+  try {
+    Result.success(block())
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Throwable) {
+    Result.failure(e)
+  }
+
+/** YouTube 匿名播放是否被 bot 闸拒(LOGIN_REQUIRED / "Sign in to confirm you're not a bot")。 */
+private fun isBotBlockedReason(reason: String?): Boolean {
+  if (reason.isNullOrBlank()) return false
+  val r = reason.lowercase()
+  // 注意不要用 "sign in to confirm"——年龄限制的 reason 是 "Sign in to confirm your age",
+  // 会被误判成 bot 拦截。
+  return r.contains("login_required") ||
+    r.contains("not a bot") ||
+    r.contains("blocked anonymous")
 }

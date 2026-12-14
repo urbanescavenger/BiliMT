@@ -463,6 +463,7 @@
     <string name="player_error_missing_cid">&#26410;&#33021;&#33719;&#21462;&#35270;&#39057; CID</string>
     <string name="player_error_empty_tracks">&#25773;&#25918;&#25509;&#21475;&#26410;&#36820;&#22238;&#21487;&#29992;&#38899;&#35270;&#39057;&#36712;</string>
     <string name="player_error_launch_timeout">起播超时（%1$d 秒），请重试</string>
+    <string name="player_error_youtube_blocked">YouTube 拒绝匿名播放，请稍后重试或切换网络</string>
     <string name="player_control_episodes">&#x9009;&#x96C6;</string>
     <string name="player_control_next_episode">&#x4E0B;&#x4E00;&#x96C6;</string>
     <string name="player_speed_label">&#x500D;&#x901F;</string>
