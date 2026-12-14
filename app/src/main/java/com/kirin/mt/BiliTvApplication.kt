@@ -10,6 +10,7 @@ import com.kirin.mt.core.app.AppInfo
 import com.kirin.mt.core.player.IptvCleartextPlatform
 import com.kirin.mt.core.util.FirebaseLogSender
 import com.kirin.mt.core.util.LogCatcherUtil
+import com.kirin.mt.core.youtube.YoutubeSessionReset
 import com.kirin.mt.core.youtube.newpipe.NewPipeHolder
 import okhttp3.internal.platform.Platform
 import org.slf4j.impl.HandroidLoggerAdapter
@@ -38,6 +39,10 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
     // 里注册的 host 放行明文,其余委托原始 AndroidPlatform(保留系统 NetworkSecurityPolicy)。
     // 必须在首个 OkHttp 请求前设置。resetForTests 是 OkHttp 4.12 唯一公开的设置 Platform 单例入口。
     Platform.resetForTests(IptvCleartextPlatform(Platform.get()))
+    // 2026-12-14:每次进程启动清一次 WebView cookie,让 YouTube 下一次会话生成新的 visitorData。
+    // 真机对照:release 长期复用的 visitor 被 LOGIN_REQUIRED,debug 空 cookie 每进程新 visitor 正常。
+    // 会话中途不换(visitor 是 PO token/SABR/cookie 的绑定锚点),只在进程边界换。
+    YoutubeSessionReset.resetOnProcessStart()
     appContainer = AppContainer(this)
     // 订阅设置流同步「崩溃日志自动上报」开关到 Crashlytics 采集开关(默认关)
     FirebaseLogSender.bindAutoReport(appContainer.appSettingsStore)
