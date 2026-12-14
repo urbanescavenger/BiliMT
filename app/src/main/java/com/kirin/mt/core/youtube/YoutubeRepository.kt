@@ -754,28 +754,48 @@ class YoutubeRepository(
     if (id.startsWith("VL")) id else "VL$id"
 
   /**
-   * 视频详情（简介 Tab）：POST /player 取 videoDetails（title/author/shortDescription/viewCount）
-   * + microformat（publishDate）。受限视频可能无 videoDetails，此时返回 null（UI 显示重试）。
+   * 视频详情（简介 Tab）。
+   *
+   * 2026-12-14:原实现发**无 PO token 的 WEB `/player`**;匿名 bot 闸收紧后这条会返回 200 但没有
+   * `videoDetails`(真机 `logs_live_20261214_163422.log`:`renderer=false keys=N/A`),导致「视频能播、
+   * 评论能看、简介加载失败」。改为:
+   *  1. 首选 **VISIONOS `/player` + GAPIS**(与当前能播的 direct arm 同一条,`videoDetails` 已验证存在);
+   *  2. VISIONOS 失败/无 videoDetails → 落 **NewPipe `StreamInfo.getInfo`**(对齐 LibreTube 的单一数据源,
+   *     title/description/uploadDate/uploaderAvatars 全从它取);
+   *  3. 两者都失败才返回 null(UI 显示重试)。
    */
   suspend fun getVideoDetail(videoId: String): YoutubeVideoDetail? {
     if (videoId.isBlank()) return null
-    val detail = runCatching {
-      val payload = buildJsonObject {
-        put("videoId", videoId)
-        put("contentCheckOk", true)
-        put("racyCheckOk", true)
-      }
-      val playerJson = client.postJson("/player", payload)
-      // 诊断:直接看 microformat.playerMicroformatRenderer 到底有哪些日期字段(确认 publishDate
-      // 是否真缺,或只是 parser 读了错字段)。不改播放行为。
+    val payload = buildJsonObject {
+      put("videoId", videoId)
+      put("contentCheckOk", true)
+      put("racyCheckOk", true)
+    }
+    // B:VISIONOS /player(与播放同源)。WEB 无 token 那条已被匿名闸降级,不再作为来源。
+    val visionOsDetail = runCatching {
+      val playerJson = client.postJson(
+        "/player",
+        payload,
+        client = InnerTubeClient.Client.VISION_OS,
+        useGapis = true,
+      )
+      // 诊断:microformat 日期字段是否存在(不改行为)。
       runCatching {
         val mf = playerJson["microformat"]?.jsonObject?.get("playerMicroformatRenderer")?.jsonObject
         val pub = mf?.get("publishDate")?.jsonPrimitive?.contentOrNull
         val up = mf?.get("uploadDate")?.jsonPrimitive?.contentOrNull
-        Log.i("YoutubeDetail", "getVideoDetail mf videoId=$videoId renderer=${mf != null} keys=${mf?.keys ?: "N/A"} publishDate=$pub uploadDate=$up")
+        Log.i(
+          "YoutubeDetail",
+          "getVideoDetail visionOS mf videoId=$videoId renderer=${mf != null} keys=${mf?.keys ?: "N/A"} " +
+            "videoDetails=${playerJson["videoDetails"] != null} publishDate=$pub uploadDate=$up",
+        )
       }
       YoutubeParsers.parseVideoDetail(playerJson)
-    }.getOrNull() ?: return null
+    }.onFailure {
+      Log.w("YoutubeDetail", "getVideoDetail visionOS failed videoId=$videoId: ${it::class.simpleName}: ${it.message}")
+    }.getOrNull()
+    // A:NewPipe StreamInfo 兜底(对齐 LibreTube getStreams:标题/简介/发布时间/头像同源)。
+    val detail = visionOsDetail ?: newPipeVideoDetail(videoId) ?: return null
     // 点赞数不在 /player 的 videoDetails,在 /next 首屏 videoPrimaryInfoRenderer.videoActions 工具栏
     // (对齐 NewPipe getLikeCount)。发一次 /next 取点赞并回写;失败保持 null(UI 不显示点赞行)。
     val withLikes = runCatching {
@@ -818,6 +838,41 @@ class YoutubeRepository(
     }
     return withLikes
   }
+
+  /**
+   * 简介的 NewPipe 兜底(对齐 LibreTube `NewPipeMediaServiceRepository.getStreams`):
+   * title/description/uploader/uploadDate/uploaderAvatars 全部来自一次 `StreamInfo.getInfo`。
+   *
+   * getInfo 是同步阻塞网络调用,必须在 IO 线程(同 [getVideoDetail] 原有注释)。
+   */
+  private suspend fun newPipeVideoDetail(videoId: String): YoutubeVideoDetail? =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val info = StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId")
+        val title = info.name.orEmpty().trim()
+        if (title.isEmpty()) return@runCatching null
+        val channelUrl = info.uploaderUrl.orEmpty()
+        val publishedAt = runCatching {
+          info.uploadDate?.offsetDateTime()?.toEpochSecond()
+        }.getOrNull()?.takeIf { it > 0L }
+        YoutubeVideoDetail(
+          videoId = videoId,
+          title = title,
+          description = info.description?.content.orEmpty(),
+          channelName = info.uploaderName.orEmpty(),
+          channelId = channelUrl.substringAfterLast('/', "").takeIf { it.startsWith("UC") } ?: "",
+          channelAvatarUrl = info.uploaderAvatars.maxByOrNull { it.height }?.url.orEmpty(),
+          viewCount = info.viewCount.takeIf { it >= 0L },
+          publishedAt = publishedAt,
+          likeCount = info.likeCount.takeIf { it >= 0L },
+        )
+      }.onFailure {
+        Log.w(
+          "YoutubeDetail",
+          "getVideoDetail newpipe failed videoId=$videoId: ${it::class.simpleName}: ${it.message}",
+        )
+      }.getOrNull()
+    }
 
   /**
    * 评论列表（/next）：首屏 payload 只带 videoId；续页带 continuation token。
