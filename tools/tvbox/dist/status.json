@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-13T08:02:17+00:00",
+  "updated": "2026-12-14T08:39:57+00:00",
   "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
   "probe_state": "present",
   "upstreams": [
@@ -18,10 +18,10 @@
       "url": "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json",
       "kind": "config",
       "ok": true,
-      "bytes": 648271,
-      "sha256": "73fe00951536",
-      "items": 1608,
-      "added": 1578,
+      "bytes": 641809,
+      "sha256": "45a34a7332d6",
+      "items": 1588,
+      "added": 1557,
       "adult_removed": 25
     },
     {
@@ -36,11 +36,11 @@
     }
   ],
   "totals": {
-    "sites": 1764,
-    "parses": 202,
-    "blacklisted_removed": 2,
+    "sites": 1743,
+    "parses": 203,
+    "blacklisted_removed": 3,
     "adult_removed": 25,
-    "healthy": 6,
+    "healthy": 5,
     "recommended_fallback": false
   },
   "adult_filtered_sample": [

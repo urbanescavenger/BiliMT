@@ -43,15 +43,6 @@
       "group": "综合-采集站"
     },
     {
-      "key": "如意资源",
-      "name": "🌼如意┃影视🌼",
-      "type": 1,
-      "api": "http://cj.rycjapi.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
-      "group": "综合-采集站"
-    },
-    {
       "api": "https://cj.rycjapi.com/api.php/provide/vod/",
       "key": "7e324c0872c13fd329e818c33a659046",
       "name": "10-如意",
@@ -2684,17 +2675,6 @@
       "type": 1
     },
     {
-      "ext": {
-        "header": {
-          "Accept": "*/*",
-          "Origin": "https://jx.xmflv.com"
-        }
-      },
-      "name": "虎斑XM",
-      "type": 0,
-      "url": "https://wpsseo.cn/player/?id="
-    },
-    {
       "name": "BLWH",
       "type": 1,
       "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
@@ -2754,28 +2734,6 @@
       "url": "https://play.fositv.com/?url="
     },
     {
-      "name": "蓝光速解②",
-      "type": 1,
-      "url": "http://jx.wuleiyun.com/api/?key=QKFoRFrnfBOayqwhn8&url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇异",
-          "iqiyi",
-          "youku",
-          "优酷",
-          "bilibili",
-          "哔哩哔哩",
-          "yk",
-          "mgtv",
-          "芒果"
-        ]
-      }
-    },
-    {
       "name": "主解析",
       "type": 0,
       "url": "https://kalbim.xatut.top/kalbim2025/781718/play/video_player.php?url=",
@@ -2802,9 +2760,24 @@
       }
     },
     {
-      "name": "官方",
+      "name": "组C4K·E",
       "type": 1,
-      "url": "https://google.com/api/?url="
+      "url": "http://175.24.181.180:5000/api/jiexi/common?Key=Dg3tqWmzSgcKGlZY2c&url="
+    },
+    {
+      "name": "组4K·C",
+      "type": 1,
+      "url": "https://vip1.123jx.vip/api/?key=f60311e9bc7c1eac9dcaf5e336647b65&url="
+    },
+    {
+      "name": "组4K·P",
+      "type": 1,
+      "url": "https://jx.meilinvps.com/api/?key=7dba17e4cc9b887faf7afaf9a20fd391&url="
+    },
+    {
+      "name": "官方·达嘎",
+      "type": 0,
+      "url": "https://www.daga.cc/vip1/?url="
     }
   ]
 }
