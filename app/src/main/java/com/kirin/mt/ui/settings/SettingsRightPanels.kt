@@ -547,6 +547,12 @@ internal val SettingsAboutLibraries = listOf(
     "https://github.com/Kyant0/AndroidLiquidGlass",
   ),
   SettingsAboutLibrary("ZXing", R.string.settings_about_library_zxing, "https://github.com/zxing/zxing"),
+  // 空降助手段落数据（CC BY-NC-SA 4.0）：上游停服后改用的社区维护版，关于页保留署名。
+  SettingsAboutLibrary(
+    "BilibiliSponsorBlock 社区版",
+    R.string.settings_about_library_sponsorblock,
+    "https://github.com/yingluom/BilibiliSponsorBlock",
+  ),
 )
 
 /**

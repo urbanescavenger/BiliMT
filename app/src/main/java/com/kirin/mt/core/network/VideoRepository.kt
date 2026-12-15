@@ -152,6 +152,10 @@ class VideoRepository(
         youtubeChannelStore.updateAvatar(channel.channelId, channel.avatar)
       }).withLocalProgress()
     }
+    if (section == HomeSection.Hongguo) {
+      // 红果推荐：官方 App 推荐流；卡片只带元数据，点击时再补完整分集。
+      return hongguoRepository.feed(page).withLocalProgress()
+    }
     return homeVideoRepository.getHomeSectionVideos(
       section = section,
       page = page,
@@ -168,6 +172,13 @@ class VideoRepository(
   }
 
   suspend fun getRelatedVideos(bvid: String): List<VideoSummary> {
+    // 红果没有 B站 related 接口(hongguo:<series> 打 ArchiveRelated 必失败→面板恒空);改喂
+    // 「红果推荐」同一份热榜首页并排除当前剧,让相关按钮/相关 Tab 对红果也有实义(P11-340)。
+    if (bvid.startsWith(HongguoAppRepository.SeriesPrefix)) {
+      return hongguoRepository.feed(1)
+        .withLocalProgress()
+        .filterNot { video -> video.bvid.equals(bvid, ignoreCase = true) }
+    }
     return homeVideoRepository.getRelatedVideos(bvid).withLocalProgress()
   }
 
@@ -399,11 +410,25 @@ class VideoRepository(
   }
 
   /**
-   * 红果短剧搜索(P11-83):网页端一步直出剧集列表(含分集),无排序/无翻页(10 条/次)。
-   * 见 [HongguoRepository]。
+   * 红果短剧搜索：优先 App 端（免费分集可完整播放），失败回退网页端 3 集链路。
+   * 见 [HongguoRepository] / [HongguoAppRepository]。
    */
   suspend fun hongguoSearch(keyword: String): List<VideoSummary> {
     return hongguoRepository.search(keyword)
+  }
+
+  /** 搜索结果点开时补全完整分集；App 链路不可用时返回 null。 */
+  suspend fun hongguoDetail(seriesId: String): VideoSummary? {
+    return hongguoRepository.detail(seriesId)
+  }
+
+  /** 红果分集评论（游标分页）。 */
+  suspend fun getHongguoComments(
+    seriesId: String,
+    episodeId: String,
+    cursor: String = "",
+  ): HongguoCommentPage {
+    return hongguoRepository.comments(seriesId, episodeId, cursor)
   }
 
   suspend fun youtubeSubscriptionsFeed(

@@ -40,10 +40,12 @@ data class PlaybackRequest(
   val source: String = SourceBili,
   /** IPTV 频道镜像源/TVBox 跨站线路 URL 列表（仅 [SourceIptv]/[SourceTvbox] 请求填充）。播放器里按 selectedQn 当源索引切换。 */
   val iptvUrls: List<String> = emptyList(),
-  /** TVBox 线路表（仅 [SourceTvbox] 请求填充）：每线路=一个采集站+完整分集。清晰度面板=线路列表([preferredQualityId]=线路索引)。 */
+  /** TVBox 线路表（仅 [SourceTvbox] 请求填充）：每线路=一个采集站+完整分集。清晰度面板=线路列表([preferredQualityId]=线路索引)。红果(P11-340)例外：单线路，[preferredQualityId]=清晰度档位数值、面板=ladder 档位。 */
   val tvboxLines: List<TvboxLine> = emptyList(),
   /** TVBox 当前选集索引（当前线路内；选集面板/自动连播切集用）。 */
   val tvboxEpisodeIndex: Int = 0,
+  /** 红果剧集 series_id（仅 [SourceHongguo] 填充）；用于弹幕/评论。 */
+  val hongguoSeriesId: String = "",
   /** YouTube 频道 id（UC 开头）。仅 [SourceYoutube] 请求填充，用于播放历史进频道主页；B 站为空串。 */
   val channelId: String = "",
   /**
@@ -71,7 +73,14 @@ data class PlaybackRequest(
   val isTvbox: Boolean
     get() = source == SourceTvbox || source == SourceHongguo
 
-  /** TVBox 当前线路(线路索引=preferredQualityId);非 TVBox 或无线路表为 null。 */
+  /** 当前选集对应的红果 vid（仅 [SourceHongguo]；从唯一线路 + 选集索引推导）。 */
+  fun currentHongguoEpisodeId(): String {
+    val url = tvboxLines.firstOrNull()?.episodes?.getOrNull(tvboxEpisodeIndex)?.url.orEmpty()
+    // 网页回退分集是 hongguoduanju.com 播放页 URL，不是 App vid；不能当弹幕/评论 id。
+    return if (url.startsWith("hongguo-app:")) url.removePrefix("hongguo-app:") else ""
+  }
+
+  /** TVBox 当前线路(线路索引=preferredQualityId);非 TVBox 或无线路表为 null。红果恒单线路,preferredQualityId 是档位数值时被下方 coerceIn 钳回第 0 条,不受影响。 */
   val tvboxCurrentLine: TvboxLine?
     get() = if (tvboxLines.isEmpty()) null
     else tvboxLines.getOrNull((preferredQualityId ?: 0).coerceIn(0, tvboxLines.lastIndex))
@@ -143,6 +152,19 @@ data class PlaybackInfo(
    * 非兜底场景为 null。
    */
   val remoteHlsManifestUrl: String? = null,
+  /**
+   * 红果 App 端流式播放：非空时播放器改用 [HongguoDataSource.Factory]，
+   * 按 Range 边读边解 CENC，不再走 `file://` 整集下载。
+   */
+  val hongguoStream: HongguoStream? = null,
+  /**
+   * P11-342:直链全阶梯 ABR 会话(合成 MPD 多分辨率入组)——visionOS 直链档启用
+   * (19:43「一直在480」后开);true 时播放器锁起播意图档、首帧后交 HeightAware ABR 爬。
+   * true 时播放器 prepare 前把 `startupLockHeight` 锁到 [selectedQuality] 对应高度——
+   * 此前非 SABR 恒 null 不锁,直链档初始选轨落 144(18:48 真机 videoFmt=0_394 实锤);
+   * 首帧后照常 release 交给 HeightAware ABR 爬。NewPipe DASH 单分辨率组选哪条同高,无需锁。
+   */
+  val directAbrLadder: Boolean = false,
 )
 
 /** YouTube 一条可选音轨(多语言配音)。id 为 audioTrack.id(如 "en.4"),非 itag。 */

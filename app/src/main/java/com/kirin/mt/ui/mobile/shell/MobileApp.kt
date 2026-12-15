@@ -52,6 +52,7 @@ import com.kirin.mt.core.model.SourceYoutube
 import com.kirin.mt.core.model.UserSummary
 import com.kirin.mt.core.model.VideoSummary
 import com.kirin.mt.core.network.IptvRepository
+import com.kirin.mt.core.network.HongguoAppRepository
 import com.kirin.mt.core.network.LiveRepository
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.player.PlaybackCdnPreference
@@ -92,6 +93,7 @@ import com.kirin.mt.ui.mobile.search.MobileSearchScreen
 import com.kirin.mt.ui.pgc.PgcSeasonRequest
 import com.kirin.mt.ui.player.LivePlayerScreen
 import com.kirin.mt.ui.player.toPlaybackRequest
+import com.kirin.mt.ui.player.toHongguoPlaybackRequest
 import com.kirin.mt.ui.shell.AppDestination
 import com.kirin.mt.ui.theme.BiliMobileTheme
 import kotlinx.coroutines.launch
@@ -123,6 +125,7 @@ fun BiliMobileApp(
   youtubePlaylistStore: YoutubePlaylistStore,
   youtubeFeedCacheStore: com.kirin.mt.core.youtube.YoutubeFeedCacheStore,
   youtubeHistoryStore: com.kirin.mt.core.youtube.YoutubeHistoryStore,
+  hongguoHistoryStore: com.kirin.mt.core.storage.HongguoHistoryStore,
   watchedStore: com.kirin.mt.core.storage.WatchedStore,
   updateManager: UpdateManager,
   apkInstaller: ApkInstaller,
@@ -241,6 +244,9 @@ fun BiliMobileApp(
   // Android 13+ 需运行时请求 POST_NOTIFICATIONS,否则后台播放通知(及控件)不显示。
   val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
   LaunchedEffect(Unit) {
+    // 与 TV AppShell 同源：老安装升级后一次性启用新增分区（红果推荐），并保持 enabled-first 排序。
+    appSettingsStore.ensureHomeSectionsMigration()
+    appSettingsStore.ensureEnabledSectionsFirst()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED
@@ -317,8 +323,24 @@ fun BiliMobileApp(
             .ifEmpty { listOf(HomeSection.Recommend) },
           refreshKey = recommendRefreshKey,
           onVideoSelected = { video ->
-            playQueue = emptyList()
-            playbackRequest = video.toPlaybackRequest()
+            if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+              // 红果推荐卡只带元数据；点开时补详情拿全量分集。
+              Toast.makeText(context, "正在解析红果剧集…", Toast.LENGTH_SHORT).show()
+              scope.launch {
+                val resolved = videoRepository.hongguoDetail(
+                  video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                )
+                if (resolved != null) {
+                  playQueue = emptyList()
+                  playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                } else {
+                  Toast.makeText(context, "红果剧集解析失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                }
+              }
+            } else {
+              playQueue = emptyList()
+              playbackRequest = video.toPlaybackRequest()
+            }
           },
           onOpenOwner = { video -> openOwner(video) },
           onLongPress = onLongPress,
@@ -340,11 +362,26 @@ fun BiliMobileApp(
           youtubePlaylistStore = youtubePlaylistStore,
           youtubeFeedCacheStore = youtubeFeedCacheStore,
           youtubeHistoryStore = youtubeHistoryStore,
+          hongguoHistoryStore = hongguoHistoryStore,
           isLoggedIn = session.isLoggedIn,
           dynamicRefreshKey = dynamicRefreshKey,
           onVideoSelected = { video ->
             playQueue = emptyList()
-            playbackRequest = video.toPlaybackRequest()
+            if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+              // 红果卡(动态/历史等 tab)只带元数据;补详情后按历史续播字段定位集与起点(P11-341)。
+              scope.launch {
+                val resolved = videoRepository.hongguoDetail(
+                  video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                )
+                if (resolved != null) {
+                  playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                } else {
+                  android.util.Log.w("BiliMT:Playback", "hongguo feed detail failed bvid=${video.bvid}")
+                }
+              }
+            } else {
+              playbackRequest = video.toPlaybackRequest()
+            }
           },
           onOpenOwner = { video -> openOwner(video) },
           onSeasonSelected = { season ->
@@ -366,6 +403,20 @@ fun BiliMobileApp(
               // 番剧搜索卡(seasonId>0):进 PGC 季详情,epId=0 由季详情自行选首集。
               pgcSeasonRequest = PgcSeasonRequest(seasonId = video.seasonId)
               pgcPlaybackBehind = false
+            } else if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+              // 红果 App 端搜索卡只带剧集元数据；点开时补详情拿全量分集，再进播放器。
+              Toast.makeText(context, "正在解析红果剧集…", Toast.LENGTH_SHORT).show()
+              scope.launch {
+                val resolved = videoRepository.hongguoDetail(
+                  video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                )
+                if (resolved != null) {
+                  playQueue = emptyList()
+                  playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                } else {
+                  Toast.makeText(context, "红果剧集解析失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                }
+              }
             } else {
               playQueue = emptyList()
               playbackRequest = video.toPlaybackRequest()
@@ -416,6 +467,7 @@ fun BiliMobileApp(
           request = request,
           playbackRepository = playbackRepository,
           youtubeHistoryStore = youtubeHistoryStore,
+          hongguoHistoryStore = hongguoHistoryStore,
           watchedStore = watchedStore,
           autoDeleteWatchedCache = settings.autoDeleteWatchedCache,
           danmakuSettingsStore = danmakuSettingsStore,
@@ -434,8 +486,24 @@ fun BiliMobileApp(
           downloadManager = downloadManager,
           playQueue = playQueue,
           onPlayVideo = { video ->
-            playQueue = emptyList()
-            playbackRequest = video.toPlaybackRequest()
+            if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+              // 红果卡只带元数据(相关面板/队列点行进播放器同样要补详情,镜像 onVideoSelected)。
+              Toast.makeText(context, "正在解析红果剧集…", Toast.LENGTH_SHORT).show()
+              scope.launch {
+                val resolved = videoRepository.hongguoDetail(
+                  video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                )
+                if (resolved != null) {
+                  playQueue = emptyList()
+                  playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                } else {
+                  Toast.makeText(context, "红果剧集解析失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                }
+              }
+            } else {
+              playQueue = emptyList()
+              playbackRequest = video.toPlaybackRequest()
+            }
           },
           onBack = {
             playQueue = emptyList()

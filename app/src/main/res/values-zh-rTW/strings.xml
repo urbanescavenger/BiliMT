@@ -130,6 +130,7 @@
     <string name="settings_about_library_opencc4j">&#x7C21;&#x7E41;&#x6587;&#x5B57;&#x8F49;&#x63DB;&#x3002;</string>
     <string name="settings_about_library_liquid_glass">Android 13+ &#x6DB2;&#x614B;&#x73BB;&#x7483;&#x6548;&#x679C;&#x3002;</string>
     <string name="settings_about_library_zxing">&#x5C08;&#x6848;&#x5730;&#x5740;&#x548C;&#x767B;&#x5165;&#x4E8C;&#x7DAD;&#x78BC;&#x751F;&#x6210;&#x3002;</string>
+    <string name="settings_about_library_sponsorblock">&#x7A7A;&#x964D;&#x52A9;&#x624B;&#x7684;&#x793E;&#x7FA4;&#x6A19;&#x8A3B;&#x7247;&#x6BB5;&#x8CC7;&#x6599;&#xFF08;&#x975E;&#x5B98;&#x65B9;&#x793E;&#x7FA4;&#x7248;&#xFF09;&#x3002;</string>
     <string name="settings_playback_section">播放設定</string>
     <string name="settings_playback_quality_title">預設畫質</string>
     <string name="settings_playback_quality_description">進入播放時優先請求該畫質，實際可用由帳號權限和片源決定。</string>
@@ -264,6 +265,7 @@
     <string name="history_failed_with_message">歷史紀錄載入失敗。%1$s</string>
     <string name="history_signed_out">請先登入，登入後可查看觀看歷史。</string>
     <string name="home_section_recommend">推薦</string>
+    <string name="home_section_hongguo">紅果推薦</string>
     <string name="home_section_popular">熱門</string>
     <string name="home_section_douga">動畫</string>
     <string name="home_section_game">遊戲</string>
@@ -342,6 +344,7 @@
     <string name="player_failed_with_message">播放載入失敗。%1$s</string>
     <string name="player_error_missing_cid">未能取得影片 CID</string>
     <string name="player_error_empty_tracks">播放介面未傳回可用音影片軌</string>
+    <string name="player_error_youtube_blocked">YouTube 拒絕匿名播放，請稍後再試或切換網路</string>
     <string name="player_control_episodes">選集</string>
     <string name="player_control_play">播放</string>
     <string name="player_control_pause">暫停</string>
@@ -453,4 +456,6 @@
     <string name="settings_update_download_failed_with_message">下載更新失敗。%1$s</string>
     <string name="settings_update_install_unknown_sources_required">請先在系統設定允許安裝未知來源應用。</string>
     <string name="settings_update_status_downloaded">下載完成，可以安裝。</string>
+    <string name="settings_webdav_uploading">正在上傳</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
 </resources>

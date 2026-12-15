@@ -200,6 +200,7 @@
     <string name="settings_about_library_opencc4j">Conversión de texto chino simplificado a tradicional.</string>
     <string name="settings_about_library_liquid_glass">Efecto de vidrio líquido en Android 13+.</string>
     <string name="settings_about_library_zxing">Generación de códigos QR para la dirección del proyecto y el inicio de sesión.</string>
+    <string name="settings_about_library_sponsorblock">Segmentos comunitarios del asistente de salto (versión comunitaria no oficial).</string>
     <string name="settings_playback_section">Ajustes de reproducción</string>
     <string name="settings_playback_quality_title">Calidad predeterminada</string>
     <string name="settings_playback_quality_description">Al reproducir se solicita esta calidad primero; la disponible real la determinan los permisos de la cuenta y la fuente.</string>
@@ -450,6 +451,7 @@
     <string name="player_error_missing_cid">No se pudo obtener el CID del video</string>
     <string name="player_error_empty_tracks">La API de reproducción no devolvió pistas de audio y video disponibles</string>
     <string name="player_error_launch_timeout">Tiempo de inicio agotado (%1$d s); inténtalo de nuevo</string>
+    <string name="player_error_youtube_blocked">YouTube bloqueó la reproducción anónima. Inténtalo más tarde o cambia de red.</string>
     <string name="player_control_episodes">Seleccionar episodio</string>
     <string name="player_control_next_episode">Siguiente episodio</string>
     <string name="player_speed_label">Velocidad</string>
@@ -572,6 +574,7 @@
     <string name="search_source_tvbox">TVBox</string>
     <string name="search_source_hongguo">Hongguo</string>
     <string name="home_section_youtube_trending">YouTube en tendencia</string>
+    <string name="home_section_hongguo">Hongguo</string>
     <string name="feed_tab_youtube">Seguidos de YouTube</string>
     <string name="feed_tab_playlist">Lista de reproducción</string>
     <string name="feed_youtube_empty">Aún no hay canales de YouTube configurados; añádelos en los ajustes</string>
@@ -644,7 +647,7 @@
     <string name="settings_sabr_force_itag_title">Bloquear pista de video de la sesión</string>
     <string name="settings_sabr_force_itag_description">Diagnóstico SABR: fuerza el itag seleccionado de la sesión para descartar si un itag es la causa del RELOAD</string>
     <string name="settings_youtube_delivery_priority_title">Prioridad de reproducción</string>
-    <string name="settings_youtube_delivery_priority_description">NewPipe primero (predeterminado); alternativas: DASH autocompuesto (escape ante lentitud, puede dar 4K) o FreeTube primero (ruta WEB autenticada forzada, para vídeos restringidos)</string>
+    <string name="settings_youtube_delivery_priority_description">NewPipe primero (predeterminado); alternativas: DASH autocompuesto (escape ante lentitud, puede dar 4K), FreeTube primero (ruta WEB autenticada forzada, para vídeos restringidos) o visionOS primero (URL directas firmadas del cliente visionOS, exento de cuota GVS para reproducción larga, experimental)</string>
     <string name="settings_iptv_connect_success">Conexión a la fuente IPTV correcta</string>
     <string name="settings_iptv_connect_failed">Fallo de conexión a la fuente IPTV</string>
     <!-- Fuente biblioteca de vídeo (config TVBox, P11-81) -->
@@ -669,6 +672,8 @@
     <string name="settings_webdav_backup_running">Haciendo copia…</string>
     <string name="settings_webdav_restore_running">Restaurando…</string>
     <string name="settings_webdav_backup_success">Copia de seguridad correcta</string>
+    <string name="settings_webdav_uploading">Subiendo</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
     <string name="settings_webdav_restore_success">Restauración correcta; %1$d canales en total (incluida la configuración de Piped)</string>
     <string name="settings_webdav_failed">Operación fallida: %1$s</string>
     <string name="settings_webdav_section">Copia de seguridad WebDAV</string>

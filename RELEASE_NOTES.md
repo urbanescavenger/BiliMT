@@ -2,6 +2,20 @@
 
 ## 目录
 
+- [v4.0.0](#v400)
+- [v4.0.0-alpha.13](#v400-alpha13)
+- [v4.0.0-alpha.12](#v400-alpha12)
+- [v4.0.0-alpha.11](#v400-alpha11)
+- [v4.0.0-alpha.10](#v400-alpha10)
+- [v4.0.0-alpha.9](#v400-alpha9)
+- [v4.0.0-alpha.8](#v400-alpha8)
+- [v4.0.0-alpha.7](#v400-alpha7)
+- [v4.0.0-alpha.6](#v400-alpha6)
+- [v4.0.0-alpha.5](#v400-alpha5)
+- [v4.0.0-alpha.4](#v400-alpha4)
+- [v4.0.0-alpha.3](#v400-alpha3)
+- [v4.0.0-alpha.2](#v400-alpha2)
+- [v4.0.0-alpha.1](#v400-alpha1)
 - [v3.1.3](#v313)
 - [v3.1.3-alpha.5](#v313-alpha5)
 - [v3.1.3-alpha.4](#v313-alpha4)
@@ -466,6 +480,491 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.0
+
+**稳定版：红果短剧 App 端集成 + YouTube 解析/身份/简介修复 + B站分区恢复 + 离线下载可靠性。**
+本版整合 v4.0.0-alpha.1 ~ alpha.13，逐版本条目见下方 alpha 节。
+
+### 主线一：红果短剧 App 端（alpha.1~4 / alpha.7 / alpha.10）
+
+- 新增 GPL-3.0-only `:hongguo-core`（匿名设备 + v3/v5 签名 + CENC）；搜索合并 App + 网页前两页，
+  免费分集可播超过网页 3 集；播放改 Media3 `HongguoDataSource` 流式边读边解，新增「红果推荐」Tab。
+- 定时弹幕预取、分集评论 App 接口分页 + 网页兜底、设备身份持久化；画质面板填真实档位、
+  相关视频喂红果热榜；本地播放记录融入历史列表（TV/移动按时间混排）。
+- 修复：设备注册失败（DNS 黑洞 + 持久化）；点播 HTTP 200 空响应（移植上游 0.16.12~0.16.30
+  协议/签名/分集目录修复）；分集目录改走 App 接口；应用内更新包改存 `filesDir/updates`。
+
+### 主线二：YouTube 播放与解析（alpha.5/6 / alpha.9 / alpha.11 / alpha.12）
+
+- 直链优先级改 visionOS 直链优先（全阶梯入 MPD、起播锁意图档后 HeightAware 自由爬档），
+  IOS 直链档因需 GVS token 删除；OkHttp DNS 改 IPv4 优先（IPv6 保留兜底）。
+- SABR 切档后取消已作废旧档的后台 drain，降档立即生效；失败路径取消不再被 `runCatching` 吞掉，
+  bot 拦截（`LOGIN_REQUIRED`）首発即失败并映射本地化文案，不再走多余兜底。
+- 每次进程启动清 WebView cookie 重建 visitorData（修长期复用 visitor 被 bot 闸标记的问题）。
+- 简介加载改走 VISIONOS `/player` + NewPipe `StreamInfo` 兜底，与可播源同源。
+
+### 主线三：B站 / TV / 下载 / 备份
+
+- B站首页分区与轮播图请求补 buvid cookie，修全分区空白（HTTP 412）。
+- TV 账号操作弹窗改真 `Dialog` 并把初焦落到「取消」；TVBox 切线路/切源修复与社区源收敛。
+- 离线下载修复（alpha.13）：DASH 续传剩余字节按当前起点扣减已修越界/416；`streamBody` 增加
+  Range 200 拒绝、206 Content-Range 校验与闭区间截断；入队加在途保留集与二次查重；下载列表与
+  通知进度条改组级 `Σ已下/Σ总量`；`finalizeGroup` 重读分件状态；新增 `BiliMT:Download` 全链日志。
+- WebDAV 日志上传显示进度/速度，>4MB 跳过 8s 档，423 Locked 等 5s 重试。
+
+### 验证
+
+- alpha.13 云编译 `49490888705`（`b411e5ec`）通过；真机 `logs_live_20261215_161607.log`
+  （dev.r2418）复测离线下载 44.2MB 共 24 个 Range 请求全部 `206` 且 `got == expected`，
+  零重试/零越界，`finalize ... video:completed, audio:completed`。
+- 各 alpha 真机验证与判读记录见对应 alpha 节及 `DEVELOPMENT_PROGRESS.md` P11-333~359。
+
+---
+
+## v4.0.0-alpha.13
+
+**离线下载：修续传越界 / Range 200 防护 / 入队竞态 / 组级进度 + 下载链日志（P11-359）**
+
+### 现象
+
+12-15 用户反馈离线下载 400M 内容出战流量约 1G，且速度显示与总量变化不一致。
+最新完整日志 `logs_live_20261215_151942.log`（dev.r2414，15:10:34 一次 YouTube
+`resolveForDownload`，通知 15:10:37~15:18:19 连续无暂停）说明**本次没有重复任务/自动重试**，
+但下载路径几乎没有日志，无法证明请求字节；代码审阅另有四处确定性缺陷。
+
+### 修复
+
+- **DASH 续传越界**：`DownloadEngine.downloadPart` 的 `mediaTotal` 改为
+  `totalSize - mediaStart`（扣除已下字节）；旧实现用全量导致续传末尾越过 EOF，
+  最后一块字节数不足被判失败，已下完的文件再续传直接 416，只能删任务重下。
+  另加「文件长度已达 targetTotal 直接判完成」自愈分支。
+- **Range 响应防线**：`streamBody` 在 `start>0` 收到 200（CDN 忽略 Range 回整包）直接拒绝；
+  206 校验 `Content-Range` 起点；闭区间按 `expected` 截断读取，服务端多发也不多读/多写。
+- **重复入队竞态**：`DownloadManager.enqueueOnIo` 加 `enqueueInFlight` 保留集
+  （`Collections.newSetFromMap` 兼容 minSdk 23），解析完成后再次 `existsActive`，修网络解析期间连点插两条任务。
+- **进度/速度口径**：移动端下载列表与前台通知进度条改按组级 `Σ已下/Σ总量`，不再取最后上报分件的
+  `fraction`（视频+音频并发来回跳/音频先完成瞬间 100%）；已下字节未收到事件时按本地文件长度兜底；
+  速度 0 也写入覆盖，避免停顿残留虚高速度。
+- **收尾状态**：`finalizeGroup` 重读最新分件状态，不再用下载前快照把已完成组留在 RUNNING 多跑一轮。
+- **日志**：新增 `BiliMT:Download` 全链日志（probe、part 起止、每个 Range 请求 HTTP code /
+  Content-Range / got / expected / 续传偏移、chunk 失败），URL 脱敏只记 host + 末段路径；
+  `DownloadMgr` 补 enqueue/queue pass/item start-end/finalize。
+
+### 验证
+
+- 云编译：`49490888705`（commit `b411e5ec`）通过。
+- 真机 `logs_live_20261215_161607.log`（dev.r2418）复测 YouTube `_kO0dTsVs2o` 720p 下载：
+  video `36145658` 字节 19 个请求、audio `8099513` 字节 5 个请求，全部 `206` 且
+  `got == expected`，0 mismatch / 0 abort / 0 io error；`finalLen == target`，
+  `finalize ... items=video:completed, audio:completed`。
+
+---
+
+## v4.0.0-alpha.12
+
+**YouTube 失败路径 / 访客身份 / 简介来源 + WebDAV 上传进度（P11-355 ~ P11-358）**
+
+### 解析链取消与 bot 拦截（P11-355）
+
+**现象**：12-14 真机上用户退出播放后，已取消的解析链仍打印 `fallback OkHttp` 并继续走兜底；
+同时 NewPipe 的 `LOGIN_REQUIRED` 只进日志，最终错误退化成 `YouTube no decodable video/audio formats`，
+屏幕上看不到「bot 拦截」，看起来像解码器坏了。
+
+**修复**：
+- `runCatching` 不再吞 `CancellationException`（新增 `runCatchingCancellable`），`postPlayer` 改
+  `try/catch` 并在入口 `ensureActive()`；被 composition 取消后立即停，不再发 fallback 请求。
+- NewPipe `getInfo` 的失败原因写回 `lastError`；主链第一发命中 `LOGIN_REQUIRED` 就抛
+  `YoutubePlaybackBlockedException`，不再走 DASH/WEB last resort、也不再重复调 NewPipe。
+- 移动/TV 播放器映射为本地化「YouTube 拒绝匿名播放，请稍后重试或切换网络」。
+- `playable=OK` 但 adaptive/progressive 解析为 0 时也保留原因，避免再次退化成 no decodable。
+
+### 每次进程启动重建 YouTube visitor（P11-357）
+
+**对照**：同一台 SM-S9480、同一个 VPN 节点、几乎同一时间——release 包复用持久化
+`cookieV1L=b5y4KGYmz7Q` → `LOGIN_REQUIRED`；debug 包 WebView cookie 为空，每次进程生成新
+visitor（`Cgti…`/`Cgt1…`）→ 正常播放。被 YouTube bot 闸标记的是**长期复用的 visitor 身份**，
+不是出口 IP 本身。
+
+**修复**：`BiliTvApplication.onCreate` 调 `YoutubeSessionReset.resetOnProcessStart()`，
+`CookieManager.removeAllCookies + flush`；每次冷启动拿到新的 `VISITOR_INFO1_LIVE`。
+播放会话内保持同一 visitor（PO token / SABR / cookie 的绑定锚点），只在进程边界换。
+B 站登录态在 `SessionStore`，不受影响。
+
+### 简介加载失败（P11-358）
+
+**现象**：视频能播、评论能看，只有简介 Tab 失败。日志（`logs_live_20261214_163422.log`）：
+`getVideoDetail` 发 WEB 无 token `/player` 返回 200，但 `renderer=false keys=N/A`、没有
+`videoDetails` → `parseVideoDetail` 返回 null。同一时刻播放走 VISIONOS `/player` 成功、
+评论走 `/next` 成功。
+
+**修复**（对齐 LibreTube `getStreams` 的单一数据源思路）：
+1. 首选 VISIONOS `/player` + GAPIS（与当前能播的 direct arm 同源）；
+2. 失败/无 `videoDetails` → NewPipe `StreamInfo.getInfo`（title/description/uploadDate/头像）；
+3. 两者都失败才返回 null（UI 显示重试）。
+不再使用 WEB 无 token 的 `/player` 作为简介来源，并补 `videoDetails=true/false` 诊断日志。
+
+### WebDAV 日志上传进度/速度（P11-356）
+
+- `WebDavRepository.put` 增加 64KB 分块的进度回调；`WebDavBackupService` 用 `StateFlow` 推送
+  文件名/已传/总量/实时速度，TV 与移动端共用进度弹窗（200ms 限频）。
+- >4MB 的 body 从 15s/25s 档起步，不再先撞 8s；`423 Locked` 等 5s 重试，不再立即放弃。
+- 未做 gzip：会改变服务器上的日志格式，影响现有读取工具。
+
+### 备注
+
+- 真机验证：`logs_live_20261214_161354.log`（dev.r2413）两段播放均成功；第一段首次媒体连接
+  卡 25s 后由看门狗 auto-retry 恢复，属 158/bag 上行到 googlevideo 的偶发问题。
+- 云编译：`49246470907`（commit `2ab9d180`）通过。
+- 上游核对：`libre-tube/LibreTube` 自 2026-11-29 无新提交；`libre-tube/NewPipeExtractor`
+  pin `3e863d7c` 落后 dev 2 个提交（n-sig 解析、频道 tab），无 visionOS 相关变更；
+  FreeTube 为 googlevideo 5.2.0 补了 `partialSegments`（段内续传，对当前链路无必要）。
+- 12-14 的 export 复盘见 `docs/youtube-anonymous-client-probe.md` §10 / §11。
+
+---
+
+## v4.0.0-alpha.11
+
+**SABR 切档降档及时生效 + TV 账号弹窗焦点（P11-352 / P11-353）**
+
+### SABR：切档后旧档 drain 立即让位（P11-352）
+
+**现象**：2160p 饥饿时 ABR 已经下了强制降档，但画面仍停在 2160p、继续掉缓冲，最后 stall
+重载。真机日志 `logs_live_20261213_121119.log` 里 10:43:18 / 10:49:09 / 10:56:19 / 11:00:13
+四次降档决定后，新档请求都要等旧 2160p 响应 drain 完（5.1 / 11.9 / 6.7 / 19.0s）；
+11:00 那次决定后 19s 才发 1440p 请求，0.8s 后缓冲见底 → 11:00:33 重载。
+
+**根因**：`SabrMediaFetcher` 是单流语义，下一笔请求默认等上一笔后台 drain 结束。旧档切走后
+剩余的 13~38MB 响应已没有播放价值，却仍占着单流槽位。
+
+**修复**：增加抢占分支——上一笔 drain 是视频档且已不是当前选中档时，
+`activeCall.cancel() + prev.cancel()`，立即发新档请求；仍保持同一时刻只有一条 POST，
+不动 ABR 升降档判据链。日志新增 `drain preempt: format switch …`。
+
+**历史校核**（`scripts/verify_drain_block.py`，351 份日志 / 314 次降档决定）：旧 drain 在
+决定后仍活跃 >2s 共 **19 次**，`drain_end−决定` 中位 7.26s / p90 15.89s / max 19.01s，
+全部是视频档（308/315/303/137），无音频档；其中 3 次 30s 内 stall。
+
+### TV：账号操作弹窗焦点（P11-353）
+
+**现象**：点「我的」页账号行弹出退出登录后，焦点仍在背后的账号行/设置列表，D-pad 选不中
+弹窗按钮。
+
+**修复**：弹窗从普通 Box 叠层改为真 `Dialog`（独立 window 焦点根，D-pad 不会逃回背景），
+初焦用 `requestFocusWithRetry` 落到「取消」（破坏性操作的安全默认档）；返回交给
+`Dialog.onDismissRequest`。
+
+### 备注
+
+- 2026-12-13 TV 端 YouTube 新视频全挂的判读（P11-354）：YouTube 对匿名 visionOS/NewPipe
+  客户端返回 `LOGIN_REQUIRED`，WEB `/player` 仍 `playable=OK` 但只给 SABR URL；先换干净出口
+  （优先强制 IPv4）再复测。详见 `docs/youtube-anonymous-client-probe.md` §9。
+- 云编译：`49068221075`（commit `ffab98fd`）通过。
+
+---
+
+## v4.0.0-alpha.10
+
+**红果点播恢复 + 应用内更新安装包保留（P11-349 / P11-350）**
+
+### 红果：点播 HTTP 200 空响应（P11-349）
+
+**现象**：2026-12-08 真机日志（`logs_live_20261208_222952.log`）中连续 4 次点播全部失败，
+报「播放接口暂时返回空响应」，主路径 `preload` 与回退 `video_tab` 都是
+`HTTP 200 + 0 字节`（`video-tab-empty G:b=200/0B/h2`）；推荐流、详情、分集正常。
+
+**根因**：上游 hongguoTV 0.16.30（`b993185`）已定位——旧签名的两处 wire 字段会让
+新注册的匿名设备返回空响应：`field21` 应为 369（zigzag 738，7.4.7.32 网络格式）；
+medusa envelope flags 应为 8 字节全零（旧值 `4480000000000000` 可复现 200/0B）。
+
+**修复**：按上游逐字移植这两处常量（`V5Constants.field21` 312→369、
+`Signer.medusaV5` flags 改全零），其余签名逻辑不动。上游 0.16.28/29 的
+B→HL→LF 三路由回退暂未移植。
+
+**验证**：云编译 `48257563391`（commit `25523f66`）通过；真机点任意红果剧集应能起播，
+日志不再出现 `video-tab-empty … 200/0B`。
+
+### 应用内更新：安装包装完消失（P11-350）
+
+**现象**：应用内更新下载的 APK 在装完/重启后从缓存里消失，重装或安装失败重试都要整包重下。
+
+**根因**：安装包原先放在 `cacheDir/updates`。`cacheDir` 是系统可随时回收的缓存，
+存储紧张、部分电视盒的包安装器装完清理输入、设置页「清除缓存」都会把它删掉；应用代码本身没有删除逻辑。
+
+**修复**：原包改存 `filesDir/updates`（应用私有、不会被系统当缓存回收）；安装前复制一份到
+`cacheDir/updates/install/` 交给系统安装器，安装器即使删输入也碰不到原包；每次下载成功后
+只保留本次下载的安装包；`file_paths.xml` 增加 `<files-path path="updates/">` 供 FileProvider 授权。
+
+**验证**：云编译 `48259410840`（commit `6f15502d`）通过；真机更新并重启后
+`filesDir/updates/BiliMT-debug.apk` 仍在，再次点「安装」无需重新下载。
+
+## v4.0.0-alpha.9
+
+**YouTube 播放：OkHttp DNS 改为 IPv4 优先，规避 IPv6 出口被 Google 判 bot（P11-347）**
+
+### 现象
+
+2026-12-05 真机日志（`logs_live_20261205_120429.log`）：YouTube 播放全链失败，
+VISIONOS 直链、NewPipe getInfo、DASH 兜底、WEB `/player` 全部返回
+`LOGIN_REQUIRED: Sign in to confirm you're not a bot`。
+
+### 根因
+
+同一节点、同一视频对照实测：IPv4 出口匿名 `status=OK`（VISIONOS 22 条直链，4K 实拉 HTTP 206），
+IPv6 出口 watch 页即带 bot 文本、`/player` 返回 `LOGIN_REQUIRED`。被标的是**出口地址/节点**，
+不是客户端版本，也不是会话 cookie（用日志里 app 实际复用的 `VISITOR_INFO1_LIVE` 在 IPv4 复测仍 OK）。
+Android/OkHttp 默认 IPv6 优先且 IPv6 能正常建连，不会自动切到 IPv4，于是整条链都撞在被标地址上。
+
+后续 TV 真机日志进一步确认：链式代理场景下，最终出口节点才是被标对象；app 侧只能控制本机这一段，
+链式出口需要在对应节点或路由上另行强制 IPv4。
+
+### 修复
+
+- `YoutubeNetDiag.dns.lookup()`：对 DNS 结果稳定排序，**IPv4 地址优先**，IPv6 保留兜底
+  （IPv6-only 网络仍可用）。覆盖 InnerTube、NewPipe、SABR 媒体、Piped、n 解密等所有
+  `youtubeHttpClient` 请求。
+- DNS 日志追加 `ipv4-first` 标记，便于真机确认排序生效。
+
+### 验证
+
+- 云编译 `47477830851`（commit `3000dc67`）通过。
+- 真机日志应出现 `dns <host> -> <IPv4 在前> (... ipv4-first)`，且不再出现
+  `LOGIN_REQUIRED: Sign in to confirm you're not a bot`。
+
+## v4.0.0-alpha.8
+
+**B站首页分区恢复：分区/轮播图请求补 buvid cookie，修复全部空白（P11-346）**
+
+### 现象
+
+首页所有 B 站分区 tab(动画/音乐/游戏……)切进去全是空白，推荐位正常。
+
+### 根因
+
+`region/feed/rcmd` 无 WBI 签名，B 站按 buvid 风控：请求缺 buvid3/buvid4 时直接返回
+**HTTP 412 风控页(HTML)**，app 解析失败后被 `catch` 静默吞掉 → 空列表。分区从 2026-06-28 起
+单点依赖该接口（同期删除了 dynamic/region 兜底，该接口现已 -404 下线），推荐位走 WBI 签名不受影响。
+
+### 修复
+
+- 分区 feed 与分区轮播图请求统一带 buvid3/buvid4（+ Referer/Origin/UA，沿用直播/空间接口同款
+  `SpaceHttpSupport.ensureBuvidCookies`）；未登录也正常发出（buvid 匿名实测 200，分区为公开内容）。
+- 失败不再静默：`BiliMT:Home` 日志输出 tid/page/异常原因；成功输出 `region feed rcmd tid=.. -> N items`。
+
+## v4.0.0-alpha.7
+
+**红果播放全线修复：分集目录取回 + 空响应根治 + 失败日志可定位（P11-344 / P11-345）**
+
+### 背景与现象
+
+2026-11-26 起红果所有取流失败。先后观测到三个阶段（本机日志复盘）：
+
+1. 「播放设备注册失败」——播放前的匿名设备注册请求 `log5-applog-lf.fqnovel.com` 被本机网络 DNS 黑洞
+   （解析为 `0.0.0.0`/`::`，UDP 公共 DNS 同样被劫持；DoH 可查真实 IP）。DNS 修复后注册失败归零。
+2. 「播放接口暂时返回空响应」——DNS 修好后所有取流 `HTTP 200 + 0 字节`。根因经上游
+   hongguoTV 实锤：①旧 `player/v1` 自 2026-11-02 起全域名回空；②Medusa v5 签名 device
+   envelope 只填 14/38 个字段（缺 f5/f16 设备令牌与计数器），服务端不报错直接回空；③App 请求
+   画像与注册画像不一致（注册 25053RT47C/Android 16/update_64，播放却谎报 vivo PGT-AN10）。
+3. 「详情失败：分集数据异常」——2026-11-27 起网页 SSR `vid_list` 仅剩 3 个预览密文 id
+   （`v1_…`），不再是数字分集 id，App 校验全灭。
+
+### 修复内容
+
+- **主取流协议迁移**（上游 0.16.14/0.16.17）：`reading.snssdk.com/novel/player/multi_video_model/preload/v1`，
+  设备画像统一 7.4.5.32 / 25053RT47C / Android 16 / update_64，`device_level=4`、`dr_scene=preload`。
+- **Medusa v5 device envelope 补齐**（上游 0.16.15）：f5/f16 设备令牌、字段 7–38 全量、counter 块、
+  flags `4480000000000000`、env 子消息。
+- **空响应自动回退**：主模型空 → v5 签名 `GET reading/bookapi/video_tab/multi_video_model/v1/`
+  （MD5 空体摘要、去 POST 头，0.16.12）；仅剩 bytevc2 时换备用域名再试（0.16.13）。
+- **分集目录 API**（上游 0.16.20，本版核心）：网页 vid_list 仅当全部数字且数量达标才采用；否则走
+  `GET reading/bookapi/directory/all_items/v/?book_id=<series_id>&need_version=true`（浏览签名、免登录免播放注册；
+  双域名 api5-normal-sinfonlinea/b）拿 `data.item_data_list[].item_id` 数字 vid，按服务端顺序回填分集。
+- **RemoteVideo**：主 CDN 故障自动切备用片源（上游 0.16.10 #72）；取流失败日志补
+  `model-miss/empty-rows/no-fallback-api/compat-empty` 结构化诊断；HongguoApp 失败日志输出
+  `EmptyPlaybackResponseException.detail` 与 suppressed。
+- **P11-343**：TVBox 切线路/切源无效——同址线路折叠 + 同源短路重载。
+
+### TVBox 社区源名单（聚合源/IPK）
+
+- recommended 终态 7 站：成人源过滤（社区词表 + 实测补漏，15→13）、人工判定 5 站入黑名单、
+  辣椒家族排除；IPK 多版本打包修复（21.02 SDK 预检/FORCE）。
+
+### 已知边界
+
+- 红果播放依赖字节系域名可达（`log5-applog*.fqnovel.com`、`reading.snssdk.com` 等）；本机若再黑洞
+  这些域名会退回「播放设备注册失败/空响应」。Pi-hole/AdGuard 用户需放行。
+- 分集目录接口与播放接口同属服务端风控范围，如再出现空响应，日志已带诊断字段，按 stage 定位。
+
+## v4.0.0-alpha.6
+
+**YouTube 直链档定稿：visionOS 直链档全阶梯 ABR + IOS 档删除 + 直链起播/切档口径统一（P11-342 收口）。**
+
+### visionOS 直链档（播放优先级第 4 档，现为唯一直链档）
+
+- **IOS 直链档删除**：社区实锤 2026-08 起 IOS/ANDROID_VR 需 GVS proof-of-origin token，无 token
+  仅 ~1MB 冷启动配额（真机两次 stall 精确 pos=61.5s = 1MB÷码率 吻合；yt-dlp 判 "ios will never
+  be fixed"）；**VISIONOS = 社区验证的豁免 client** → 播放优先级回 4 档（NewPipe / DASH /
+  FreeTube / visionOS 直链优先），设备旧 ios 选择自动回落 NewPipe。
+- **全阶梯入 MPD + ABR 爬档**：visionOS 档 14~22 轨全分辨率入组，起播锁意图档、首帧后交
+  HeightAware 判据引擎自由爬（真机 720→1080 爬档、14 轨、itag 真值日志坐实）。
+- **深度 seek 豁免实证**：拖到 704s 起播成功（IOS 档同操作 59s 即死于配额墙）。
+
+### 直链档起播与手动选档口径
+
+- 起播选档统一 P11-173：手动 > 起播画质上限取最高 > 默认画质上限 > 双自动取最低档（直链双档
+  与 NewPipe DASH 优先档一并对齐；修直链档恒 2160/144 起播）。
+- 手动切档 ladder 收窄到选中分辨率组（对齐 NewPipe DASH 手动语义），修「切档无效被 ABR 拉回」。
+- 起播锁直链档补锁（此前仅 SABR 锁 → 直链初始选轨落 144）。
+
+### 诊断与健壮性
+
+- `itagOf` 兼容合成 MPD 的 `0_135` 形态（修直链档全判据 itag=-1 半盲）。
+- 直链 403 测试期停自动重载：显式失败 + 满取证日志（参数键/Range/dataSpec 位置）。
+- 直链 403 不再误标 `markDashFallbackFailed`（防连坐跳过 NewPipe 兜底）。
+- activeVideo 升降判读日志（当前渲染轨单值）。
+
+## v4.0.0-alpha.5
+
+**YouTube 播放优先级新增直链双档：「IOS 直链优先」「visionOS 直链优先」（P11-342）+ 起播档口径统一。**
+
+### 播放优先级 5 档：匿名免 token 直链双档
+
+- 新增两档直链路径：**IOS 直链优先**（IOS client，www base + iOS UA）与 **visionOS 直链优先**
+  （GAPIS base + visionOS UA），选中即 `resolve` 最优先直通；单臂失败自动落现有链
+  （NewPipe 主链），不进兜底链。TV/移动两套设置页同步出现，共 5 档。
+- 直链臂复用经典解析管线（选档/codec 硬件过滤 → 合成 MPD），**签名直链 url 原样直通**，
+  绕过已废的 n-decrypt；清晰度菜单按分辨率去重（代表轨 P11-129 挑法：选中置顶 → codec 偏好 → 码率）。
+- 实测（RAC/TK 与 RAK 节点 2026-11-18）：两 client 匿名即给全阶梯签名直链（144p→2160p，
+  普通视频 16~28 条、attestation 视频 18~40 条），4K 实拉 HTTP 206；真机首测能播。
+
+### 起播档口径统一（修两直链档恒 2160 起播）
+
+- 直链双档与 **NewPipe DASH 优先档**的起播选档全部对齐 SABR 侧既有 P11-173 口径：
+  手动选档 > 起播画质上限内取最高（全超取最低保可播）> 默认画质上限 > 双自动取最低档。
+- 真机复验：起播画质 480P → 480p/360p 起播（初版误用 `pickVideo` 的 Auto→最高档恒 2160）。
+
+### 文档
+
+- 新增 `docs/youtube-anonymous-client-probe.md`：客户端探测矩阵、2026 社区时间线对照、
+  LibreTube poToken 缓存对照、RAK 候选 client 实测（TV 系匿名全灭、visionOS/IOS×attestation 通过）。
+
+## v4.0.0-alpha.4
+
+**红果本地播放记录融入历史列表（P11-341）。**
+
+### 本地历史存储
+
+- 新增 `HongguoHistoryStore`（照抄 YouTube 本地历史的 DataStore 范式）：按 `seriesId`
+  前置去重，**一部剧一张卡**（cap 100），记录最近分集 vid/序号、进度、时长与播放时间。
+- 写入：TV/移动播放器起播时记录（切集/切档自动更新最近分集；网页回退分集不记录）；
+  播放期间周期回填进度与时长，播完写满进度使卡片判已看完、下次从头播。
+
+### 历史列表混合（B站在线历史插入复用既有路径）
+
+- TV「动态→历史」tab 与移动「底栏动态→历史」页：红果 + 本地 YouTube 作为本地条目，
+  与 B站在线历史统一按 **viewAt（秒）** 倒序穿插——与 YouTube 历史并入 B站历史同一条合并路径；
+  B站分页游标恒更旧，插入不重排已显示内容；未登录跳过 B站请求、本地条目照显 + 登录提示。
+
+### 续播
+
+- 历史卡带最近分集：点击经红果详情补拉后按 `hongguo-app:<vid>` 定位续播集
+  （vid 失配回退序号、再失配落首集），起点=卡片进度，接近播完从头。
+- TV 动态/历史 tab 与移动动态/历史页补上此前缺失的红果详情补拉分支；
+  全部红果详情补拉点统一走 `toHongguoPlaybackRequest` helper。
+
+边界：暂无历史清空/删除 UI；B站历史清空不影响本地两条。
+
+---
+
+## v4.0.0-alpha.3
+
+**红果播放器对齐 B站：画质切换 + 相关视频实义 + 影视库空相关按钮移除（P11-340）。**
+
+### 画质切换（TV + 移动双端）
+
+- v5 取流 ladder 的全档（如 480P/720P/1080P）填进画质面板，HD 按钮不再只有一行线路名；
+  选档复用 B站 同一套机制：重取流并保持播放进度。
+- 取流上限：手动选过档优先；首播回退设置页全局默认画质
+  （Highest/Q1080→1080、Q720→720、Q480→480）。
+- 红果是单档固定流，跳过按实际解码高度重映射，HD 回显恒 = 请求档。
+
+### 相关视频
+
+- 红果相关请求键改 `hongguo:<series>`（红果 request 没有 bvid），面板喂「红果推荐」热榜
+  并排除当前剧；点行自动补剧集详情再起播。
+- 影视库/IPTV 控制行移除恒空的「相关视频」——无 bvid 永远查空，按钮无实义。
+
+边界：播完自动相关仍仅 B站/YouTube；弹幕超预取窗口的时间窗跟随仍遗留。
+
+---
+
+## v4.0.0-alpha.2
+
+**红果播放对齐：只读定时弹幕 + 分集评论；修复 v5 播放「设备注册失败」。**
+
+### 弹幕
+
+- `TimedComments` 按播放时间窗预取前 5 分钟（最多 20 个窗口），映射 `DanmakuEntry`，
+  复用现有 DanmakuRenderEngine。
+- TV 红果控制行新增「弹幕开关」；移动端原有弹幕开关直接生效。
+
+### 评论
+
+- `AppCommentPages` 游标分页；首屏失败回退 `PublicComments`（网页公开评论/剧评）。
+- TV 红果控制行新增「评论」，`CommentScreen` 增加红果分支；移动播放器评论 Tab 自动切
+  `MobileHongguoCommentList`。
+- 只读，不支持发送弹幕/评论。
+
+### 设备身份修复
+
+- v5 播放每次冷启动重新注册设备，测试频繁时被上游频控，表现为
+  `播放设备注册失败，请稍后重试`；评论因走固定签名不受影响。
+- `PlaybackDeviceSession` 增加 `PlaybackIdentityStore`，持久化
+  device_id/install_id/device_token/cookies；播放与定时弹幕共用同一 session；
+  注册失败 1s 后重试一次。
+- 若上游频控窗口未过仍可能失败；一次成功后持久化，后续冷启动不再注册。
+
+### 验证
+
+- P11-337 云编译绿 44119614558；P11-338 云编译 44127480255。
+- TV/移动实机待复测。
+
+## v4.0.0-alpha.1
+
+**红果短剧 App 端集成（移动端 + TV）：搜索突破网页 3 集、流式播放、推荐 Tab。**
+
+### 红果 core
+
+- 新增独立 `:hongguo-core` Android library，移植 N3urda/hongguoTV `kotlin-tv/core`
+  （GPL-3.0-only，来源与版权见 `hongguo-core/NOTICE.md`）：匿名设备注册、v3/v5 签名、
+  `player/v1` 取流、CENC 解密。
+- 许可：包含该模块的发行物整体按 GPL-3.0-only 分发；原 MIT 文本保留为 `LICENSE-MIT`。
+
+### 搜索
+
+- 移动端与 TV 搜索源加入「红果短剧」。
+- App 搜索 + 网页 `searchAll` 前两页合并，不按 genre 过滤；实测「新星」等漫剧/主流标题
+  从 0 条恢复到 10 条以上。
+- 搜索卡点开时补全 `vid_list`，免费分集可播放超过网页匿名端 3 集。
+
+### 流式播放
+
+- `HongguoDataSource` 实现 Media3 `BaseDataSource`：`moov`/样本表按需拉取，Range 读取时
+  用 `MediaCrypto` 边读边解 CENC；首帧不再等整集下载，seek 走新的 Range。
+- `PlaybackInfo.hongguoStream` 透传；TV/移动播放器按需切换数据源，B 站/YouTube/SABR 路径不变。
+
+### 推荐 Tab
+
+- 新增 `HomeSection.Hongguo`（「红果推荐」），TV/移动共用。
+- 主源综合热榜（约 20 条/页、5 页）；官方 App 推荐流每页仅 2~3 条，降为兜底；
+  再失败回退网页首页推荐。
+- 老安装通过 `HomeSectionsHongguoMigrationV1` 一次性启用，可在设置里关闭。
+
+### 验证
+
+- P11-333~336 云编译绿；移动端真机已验证搜索、第 4 集以后播放、流式首帧与推荐 Tab。
+- TV 端本版补齐搜索源与点击补详情，随本版构建；电视实机待复测。
+- 判读与边界见 `docs/hongguo-app-port.md`。
 
 ## v3.1.3
 

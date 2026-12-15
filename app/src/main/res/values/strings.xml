@@ -203,6 +203,7 @@
     <string name="settings_about_library_opencc4j">&#x7B80;&#x7E41;&#x6587;&#x672C;&#x8F6C;&#x6362;&#x3002;</string>
     <string name="settings_about_library_liquid_glass">Android 13+ &#x6DB2;&#x6001;&#x73BB;&#x7483;&#x6548;&#x679C;&#x3002;</string>
     <string name="settings_about_library_zxing">&#x9879;&#x76EE;&#x5730;&#x5740;&#x548C;&#x767B;&#x5F55;&#x4E8C;&#x7EF4;&#x7801;&#x751F;&#x6210;&#x3002;</string>
+    <string name="settings_about_library_sponsorblock">&#x7A7A;&#x964D;&#x52A9;&#x624B;&#x7684;&#x793E;&#x533A;&#x6807;&#x6CE8;&#x7247;&#x6BB5;&#x6570;&#x636E;&#xFF08;&#x975E;&#x5B98;&#x65B9;&#x793E;&#x533A;&#x7248;&#xFF09;&#x3002;</string>
     <string name="settings_playback_section">播放设置</string>
     <string name="settings_playback_quality_title">&#x9ED8;&#x8BA4;&#x753B;&#x8D28;</string>
     <string name="settings_playback_quality_description">&#x8FDB;&#x5165;&#x64AD;&#x653E;&#x65F6;&#x4F18;&#x5148;&#x8BF7;&#x6C42;&#x8BE5;&#x753B;&#x8D28;&#xFF0C;&#x5B9E;&#x9645;&#x53EF;&#x7528;&#x7531;&#x8D26;&#x53F7;&#x6743;&#x9650;&#x548C;&#x7247;&#x6E90;&#x51B3;&#x5B9A;&#x3002;</string>
@@ -462,6 +463,7 @@
     <string name="player_error_missing_cid">&#26410;&#33021;&#33719;&#21462;&#35270;&#39057; CID</string>
     <string name="player_error_empty_tracks">&#25773;&#25918;&#25509;&#21475;&#26410;&#36820;&#22238;&#21487;&#29992;&#38899;&#35270;&#39057;&#36712;</string>
     <string name="player_error_launch_timeout">起播超时（%1$d 秒），请重试</string>
+    <string name="player_error_youtube_blocked">YouTube 拒绝匿名播放，请稍后重试或切换网络</string>
     <string name="player_control_episodes">&#x9009;&#x96C6;</string>
     <string name="player_control_next_episode">&#x4E0B;&#x4E00;&#x96C6;</string>
     <string name="player_speed_label">&#x500D;&#x901F;</string>
@@ -602,6 +604,7 @@
     <string name="search_source_tvbox">TVBox</string>
     <string name="search_source_hongguo">红果短剧</string>
     <string name="home_section_youtube_trending">YouTube 热门</string>
+    <string name="home_section_hongguo">红果推荐</string>
     <string name="feed_tab_youtube">YouTube 关注</string>
     <string name="feed_tab_playlist">播放列表</string>
     <string name="feed_youtube_empty">尚未配置 YouTube 频道，去设置里添加</string>
@@ -674,7 +677,7 @@
     <string name="settings_sabr_force_itag_title">锁定会话视频轨</string>
     <string name="settings_sabr_force_itag_description">SABR 诊断：强制用会话选中 itag，证伪某 itag 是 RELOAD 根因</string>
     <string name="settings_youtube_delivery_priority_title">播放优先级</string>
-    <string name="settings_youtube_delivery_priority_description">NewPipe 优先（默认）；可选 DASH 自合成（卡顿/慢源逃生，能出 4K）或 FreeTube 优先（强制 WEB 认证路径，适用门控视频）</string>
+    <string name="settings_youtube_delivery_priority_description">NewPipe 优先（默认）；可选 DASH 自合成（卡顿/慢源逃生，能出 4K）、FreeTube 优先（强制 WEB 认证路径，适用门控视频）或 visionOS 直链优先（visionOS 客户端匿名签名直链，豁免 GVS 流量配额可长播，实验）</string>
     <string name="settings_iptv_connect_success">IPTV 源连接成功</string>
     <string name="settings_iptv_connect_failed">IPTV 源连接失败</string>
     <!-- TVBox 源(P11-81,原称「影视库」):配置 URL 驱动,type 0/1 采集站 -->
@@ -699,6 +702,8 @@
     <string name="settings_webdav_backup_running">备份中…</string>
     <string name="settings_webdav_restore_running">还原中…</string>
     <string name="settings_webdav_backup_success">备份成功</string>
+    <string name="settings_webdav_uploading">正在上传</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
     <string name="settings_webdav_restore_success">还原成功，共 %1$d 个频道(含 Piped 配置)</string>
     <string name="settings_webdav_failed">操作失败：%1$s</string>
     <string name="settings_webdav_section">WebDAV 备份</string>

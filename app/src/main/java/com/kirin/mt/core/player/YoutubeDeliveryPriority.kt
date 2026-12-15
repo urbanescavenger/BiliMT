@@ -11,6 +11,11 @@ package com.kirin.mt.core.player
  * - [WebSabr](UI 显示为「FreeTube」):强制先走 WEB attested 路径(桌面 ytcfg 身份 + 自铸
  *   poToken + cpn,请求形状逐字节对齐 FreeTube),适用门控视频/4K 场景;失败落回 SABR 主链。
  *   [key] 保持 `websabr` 以兼容已持久化的设置。
+ * - [VisionOsDirect](UI 显示为「visionOS 直链优先」,P11-342):GAPIS base + visionOS UA 的
+ *   匿名直链(RAK 实测普通 27 条/attestation 40 条全直链,4K 实拉 206;**VISIONOS 是社区验证的
+ *   GVS 配额豁免 client**,可长播),失败落默认 NewPipe 链;档位语义=「先走这条路」,不进兜底链。
+ *   曾并列的 IosDirect 档已同日删除——IOS/ANDROID_VR 自 2026-08 起需 GVS PO token,无 token
+ *   仅 ~1MB 冷启动配额(约 1 分钟即 403/断供),yt-dlp 判永不修复,结构性死刑(见 probe 文档 §7.3)。
  *
  * 注意:HLS 已在 P11-101 Step 0 整体移除(media3 createFallbackOptions FATAL + 媒体段门控 403),
  * 不是可选路径。
@@ -20,7 +25,8 @@ package com.kirin.mt.core.player
 enum class YoutubeDeliveryPriority(val key: String, val label: String) {
   Sabr("sabr", "NewPipe 优先"),
   Dash("dash", "DASH 优先"),
-  WebSabr("websabr", "FreeTube 优先");
+  WebSabr("websabr", "FreeTube 优先"),
+  VisionOsDirect("visionos", "visionOS 直链优先");
 
   companion object {
     /** 按 DataStore 存的 [key] 解码;null/未知回 [Sabr](对齐 [YoutubeDefaultQuality.fromKey] 模式)。 */

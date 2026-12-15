@@ -51,7 +51,13 @@ object BiliApiEndpoints {
   const val CommentReply = "$ApiBase/x/v2/reply"
   /** 动态评论(旧 /x/v2/reply + type=11 实测回 -404「啥都木有」,必须走 wbi 版)。 */
   const val CommentReplyWbiMain = "$ApiBase/x/v2/reply/wbi/main"
-  const val SponsorBlockSkipSegments = "https://bsbsb.top/api/skipSegments"
+  /**
+   * 空降助手（社区版）只读分段接口。上游 hanydd/BilibiliSponsorBlock 于 2026-12-04 停服并清空仓库，
+   * 原 bsbsb.top / bsbsb.cc / IP mirror 全部失效；改用社区维护版（yingluom/BilibiliSponsorBlock
+   * community-maintained）的节点。与旧接口的差异：必须带 cid，返回 startTime/endTime（秒）逐条记录。
+   */
+  const val AirJumpSegments =
+    "https://bili-community-segments-pilot-20261205.young-heart-7bbd.workers.dev/community/api/segments"
   const val PlayerOnlineTotal = "$ApiBase/x/player/online/total"
   const val PlayerHeartbeat = "$ApiBase/x/click-interface/web/heartbeat"
   const val PgcFeedV3 = "$ApiBase/pgc/page/web/v3/feed"

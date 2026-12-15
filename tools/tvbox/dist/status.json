@@ -1,6 +1,6 @@
 {
-  "updated": "2026-12-14T08:39:57+00:00",
-  "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
+  "updated": "2026-11-20T07:04:24+00:00",
+  "manifest": "E:\\GITHUB\\BiliTVNative\\tools\\tvbox\\sources.toml",
   "probe_state": "present",
   "upstreams": [
     {
@@ -8,8 +8,8 @@
       "url": "https://raw.githubusercontent.com/TVboxorg/TVbox/main/dist/official.json",
       "kind": "config",
       "ok": true,
-      "bytes": 74549,
-      "sha256": "8d08f93f6887",
+      "bytes": 75447,
+      "sha256": "454da594f941",
       "items": 160,
       "added": 160
     },
@@ -18,35 +18,36 @@
       "url": "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json",
       "kind": "config",
       "ok": true,
-      "bytes": 641809,
-      "sha256": "45a34a7332d6",
-      "items": 1588,
-      "added": 1557,
-      "adult_removed": 25
+      "bytes": 627206,
+      "sha256": "5e79c252fb48",
+      "items": 1630,
+      "added": 1592,
+      "adult_removed": 26
     },
     {
       "name": "fswws",
       "url": "https://cdn.jsdelivr.net/gh/fswws/tvbox-source@main/tvbox.json",
       "kind": "config",
       "ok": true,
-      "bytes": 10902,
-      "sha256": "b70c09299c2f",
-      "items": 26,
-      "added": 26
+      "bytes": 5510,
+      "sha256": "87f3dca3d352",
+      "items": 9,
+      "added": 9
     }
   ],
   "totals": {
-    "sites": 1743,
-    "parses": 203,
-    "blacklisted_removed": 3,
-    "adult_removed": 25,
-    "healthy": 5,
+    "sites": 1761,
+    "parses": 204,
+    "blacklisted_removed": 5,
+    "adult_removed": 26,
+    "healthy": 7,
     "recommended_fallback": false
   },
   "adult_filtered_sample": [
     "[137ms|zy] 🍊杏吧",
     "[137ms|zy] 🍊色逼",
     "apilj辣椒资源",
+    "lsb",
     "辣椒 | 采集",
     "辣椒(FQ)",
     "💕老色逼(直连)",

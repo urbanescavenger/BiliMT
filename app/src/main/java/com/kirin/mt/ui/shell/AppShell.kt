@@ -55,6 +55,7 @@ import com.kirin.mt.core.auth.AuthRepository
 import com.kirin.mt.core.cache.AppCacheManager
 import com.kirin.mt.core.cache.formatCacheSize
 import com.kirin.mt.core.i18n.ChineseTextConverters
+import com.kirin.mt.core.network.HongguoAppRepository
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.network.mergeByPubdate
 import com.kirin.mt.core.player.CdnSelector
@@ -105,6 +106,7 @@ import com.kirin.mt.ui.login.TvAccountSettingsDialog
 import com.kirin.mt.ui.login.TvQrLoginDialog
 import com.kirin.mt.ui.player.PlayerScreen
 import com.kirin.mt.ui.player.toPlaybackRequest
+import com.kirin.mt.ui.player.toHongguoPlaybackRequest
 import com.kirin.mt.ui.search.SearchScreen
 import com.kirin.mt.ui.search.SearchUiState
 import com.kirin.mt.ui.settings.LocalBiliPerformancePolicy
@@ -194,6 +196,7 @@ fun BiliTvApp(
   sessionStore: SessionStore,
   youtubeChannelStore: com.kirin.mt.core.youtube.YoutubeChannelStore,
   youtubeHistoryStore: com.kirin.mt.core.youtube.YoutubeHistoryStore,
+  hongguoHistoryStore: com.kirin.mt.core.storage.HongguoHistoryStore,
   youtubeRepository: com.kirin.mt.core.youtube.YoutubeRepository,
   updateManager: UpdateManager,
   apkInstaller: ApkInstaller,
@@ -738,6 +741,8 @@ fun BiliTvApp(
           false
         },
     ) {
+      // 日志上传进度(DAV 备份):独立 Dialog 窗口,不影响焦点/布局。
+      com.kirin.mt.ui.webdav.WebDavUploadProgressHost(webdavBackupService)
       if (visiblePlaybackRequest == null) {
         Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -1309,8 +1314,23 @@ fun BiliTvApp(
                     }.isSuccess
                   },
                   onVideoSelected = { video ->
-                    playQueue = emptyList()
-                    playbackRequest = video.toPlaybackRequest()
+                    if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+                      // 红果推荐卡只带元数据；点开时补详情拿全量分集。
+                      coroutineScope.launch {
+                        val resolved = videoRepository.hongguoDetail(
+                          video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                        )
+                        if (resolved != null) {
+                          playQueue = emptyList()
+                          playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                        } else {
+                          android.util.Log.w("BiliMT:Playback", "hongguo detail failed bvid=${video.bvid}")
+                        }
+                      }
+                    } else {
+                      playQueue = emptyList()
+                      playbackRequest = video.toPlaybackRequest()
+                    }
                   },
                   onOwnerSelected = { video ->
                     if (video.source == SourceYoutube && video.channelId.isNotBlank()) {
@@ -1351,6 +1371,19 @@ fun BiliTvApp(
                     if (video.seasonId > 0) {
                       // 番剧搜索卡(seasonId>0):进 PGC 季详情,epId=0 由季详情自行选首集。
                       pgcSeasonRequest = com.kirin.mt.ui.pgc.PgcSeasonRequest(seasonId = video.seasonId)
+                    } else if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+                      // 红果 App 端搜索卡只带元数据；点开时补详情拿全量分集。
+                      coroutineScope.launch {
+                        val resolved = videoRepository.hongguoDetail(
+                          video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                        )
+                        if (resolved != null) {
+                          playQueue = emptyList()
+                          playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                        } else {
+                          android.util.Log.w("BiliMT:Playback", "hongguo search detail failed bvid=${video.bvid}")
+                        }
+                      }
                     } else {
                       playQueue = emptyList()
                       playbackRequest = video.toPlaybackRequest()
@@ -1399,6 +1432,7 @@ fun BiliTvApp(
                   videoRepository = videoRepository,
                   youtubeChannelStore = youtubeChannelStore,
                   youtubeHistoryStore = youtubeHistoryStore,
+                  hongguoHistoryStore = hongguoHistoryStore,
                   isLoggedIn = userSession.isLoggedIn,
                   feedState = userFeedState,
                   autoRefreshOnSwitch = autoRefreshOnSwitch,
@@ -1414,7 +1448,21 @@ fun BiliTvApp(
                   },
                   onVideoSelected = { video, forceStart ->
                     playQueue = emptyList()
-                    playbackRequest = video.toPlaybackRequest(forceStartPosition = forceStart)
+                    if (video.source == SourceHongguo && video.tvboxLines.isEmpty()) {
+                      // 红果卡(动态/历史 tab)只带元数据;补详情后按历史续播字段定位集与起点(P11-341)。
+                      coroutineScope.launch {
+                        val resolved = videoRepository.hongguoDetail(
+                          video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix),
+                        )
+                        if (resolved != null) {
+                          playbackRequest = video.toHongguoPlaybackRequest(resolved)
+                        } else {
+                          android.util.Log.w("BiliMT:Playback", "hongguo feed detail failed bvid=${video.bvid}")
+                        }
+                      }
+                    } else {
+                      playbackRequest = video.toPlaybackRequest(forceStartPosition = forceStart)
+                    }
                   },
                   onOwnerSelected = { video ->
                     if (video.source == SourceYoutube && video.channelId.isNotBlank()) {
@@ -1596,6 +1644,7 @@ fun BiliTvApp(
               playbackRepository = playbackRepository,
               youtubeRepository = youtubeRepository,
               youtubeHistoryStore = youtubeHistoryStore,
+              hongguoHistoryStore = hongguoHistoryStore,
               youtubeChannelStore = youtubeChannelStore,
               danmakuSettingsStore = danmakuSettingsStore,
               playbackHttpClient = playbackHttpClient,
@@ -1670,6 +1719,8 @@ fun BiliTvApp(
                   title = commentPlayback.title,
                   source = commentPlayback.source,
                   videoId = commentPlayback.bvid,
+                  hongguoSeriesId = commentPlayback.hongguoSeriesId,
+                  hongguoEpisodeId = commentPlayback.currentHongguoEpisodeId(),
                 )
               },
               spaceReturnKey = spaceFocusRestoreRequestKey,
@@ -1857,7 +1908,6 @@ fun BiliTvApp(
             coroutineScope.launch { authRepository.clearSession() }
           },
           onDismiss = { showAccountMenu = false },
-          modifier = Modifier.align(Alignment.Center),
         )
       }
       if (showTvLoginDialog) {

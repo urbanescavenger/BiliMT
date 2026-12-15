@@ -199,6 +199,7 @@
     <string name="settings_about_library_opencc4j">Simplified-Traditional text conversion.</string>
     <string name="settings_about_library_liquid_glass">Android 13+ liquid glass effects.</string>
     <string name="settings_about_library_zxing">Generates the project URL and sign-in QR codes.</string>
+    <string name="settings_about_library_sponsorblock">Community-annotated skip segments for the air-jump assistant (unofficial community build).</string>
     <string name="settings_playback_section">Playback</string>
     <string name="settings_playback_quality_title">Default quality</string>
     <string name="settings_playback_quality_description">Requests this quality when entering playback; actual availability depends on account permission and source.</string>
@@ -451,6 +452,7 @@
     <string name="player_error_missing_cid">Could not get video CID</string>
     <string name="player_error_empty_tracks">Playback API returned no usable audio/video tracks</string>
     <string name="player_error_launch_timeout">Start timeout (%1$d s). Retry.</string>
+    <string name="player_error_youtube_blocked">YouTube blocked anonymous playback. Try again later or switch network.</string>
     <string name="player_control_episodes">Episodes</string>
     <string name="player_control_next_episode">Next episode</string>
     <string name="player_speed_label">Speed</string>
@@ -588,6 +590,7 @@
     <string name="search_source_tvbox">TVBox</string>
     <string name="search_source_hongguo">Hongguo</string>
     <string name="home_section_youtube_trending">YouTube trending</string>
+    <string name="home_section_hongguo">Hongguo</string>
     <string name="feed_tab_youtube">YouTube follows</string>
     <string name="feed_tab_playlist">Playlists</string>
     <string name="feed_youtube_empty">No YouTube channels configured. Add them in Settings.</string>
@@ -659,7 +662,7 @@
     <string name="settings_sabr_force_itag_title">Lock session video track</string>
     <string name="settings_sabr_force_itag_description">SABR diagnostic: force the session-selected itag to disprove an itag as the RELOAD root cause.</string>
     <string name="settings_youtube_delivery_priority_title">Playback priority</string>
-    <string name="settings_youtube_delivery_priority_description">NewPipe first (default); alternatives: DASH self-compose (stutter/slow-source escape, can reach 4K) or FreeTube first (forced WEB-attested path, for gated videos).</string>
+    <string name="settings_youtube_delivery_priority_description">NewPipe first (default); alternatives: DASH self-compose (stutter/slow-source escape, can reach 4K), FreeTube first (forced WEB-attested path, for gated videos), or visionOS direct first (signed URLs from the visionOS client, exempt from GVS data quota for long playback, experimental).</string>
     <string name="settings_iptv_connect_success">IPTV source connected</string>
     <string name="settings_iptv_connect_failed">IPTV source connection failed</string>
     <!-- TVBox config source (P11-81) -->
@@ -684,6 +687,8 @@
     <string name="settings_webdav_backup_running">Backing up…</string>
     <string name="settings_webdav_restore_running">Restoring…</string>
     <string name="settings_webdav_backup_success">Backup succeeded</string>
+    <string name="settings_webdav_uploading">Uploading</string>
+    <string name="settings_webdav_upload_status">%1$d%% · %2$s/s · %3$s / %4$s</string>
     <string name="settings_webdav_restore_success">Restored %1$d channels (incl. Piped config)</string>
     <string name="settings_webdav_failed">Operation failed: %1$s</string>
     <string name="settings_webdav_section">WebDAV backup</string>

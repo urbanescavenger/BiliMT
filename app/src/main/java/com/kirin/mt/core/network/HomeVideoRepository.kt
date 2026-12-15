@@ -1,5 +1,6 @@
 package com.kirin.mt.core.network
 
+import android.util.Log
 import com.kirin.mt.core.auth.WbiKeyRepository
 import com.kirin.mt.core.auth.WbiSigner
 import com.kirin.mt.core.model.HomeSection
@@ -10,6 +11,8 @@ import com.kirin.mt.core.util.BvId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
+
+private const val LogTag = "BiliMT:Home"
 
 internal class HomeVideoRepository(
   private val apiClient: BiliApiClient,
@@ -30,9 +33,11 @@ internal class HomeVideoRepository(
   }
 
   suspend fun getRegionBanner(tid: Int): List<UgcBannerItem> {
-    val root = apiClient.getJson(
+    val headers = regionFeedHeaders()
+    val root = apiClient.getJsonWithHeaders(
       url = BiliApiEndpoints.RegionBanner,
       params = mapOf("region_id" to tid.toString()),
+      headers = headers,
     ).rootObject()
     root.requireBiliCodeOk("region banner")
 
@@ -113,15 +118,34 @@ internal class HomeVideoRepository(
       .map(VideoSummaryMappers::fromArchive)
   }
 
+  /**
+   * region/feed/rcmd 等 UGC 分区接口无 WBI 签名，风控全靠 buvid3/buvid4 cookie 放行;
+   * 缺 buvid 时 B 站直接返回 HTTP 412 风控页(HTML),此前被静默吞掉,表现为首页所有分区空白。
+   * 匿名 + buvid3 实测 200(2026-12-01),未登录也照发。
+   */
+  private suspend fun regionFeedHeaders(): Map<String, String> {
+    val session = sessionStore.session.first()
+    val (buvid3, buvid4) = SpaceHttpSupport.ensureBuvidCookies(sessionStore, apiClient)
+    return buildMap {
+      put("User-Agent", BiliHeaders.UserAgent)
+      put("Referer", "https://www.bilibili.com/v/popular/")
+      put("Origin", "https://www.bilibili.com")
+      BiliHeaders.cookie(
+        sessData = session.sessData,
+        biliJct = session.biliJct,
+        buvid3 = buvid3,
+        buvid4 = buvid4,
+        dedeUserId = session.mid,
+      )?.let { put("Cookie", it) }
+    }
+  }
+
   private suspend fun getRegionFeedRcmdVideos(
     feedRegionTid: Int,
     page: Int,
   ): List<VideoSummary> {
-    val sessData = sessionStore.sessData.first()
-    // 未登录 feed/rcmd 会 -400；BV UGC 仅走此接口，未登录返回空（app 登录门控）。
-    if (sessData.isNullOrBlank()) return emptyList()
     return try {
-      val root = apiClient.getJson(
+      val root = apiClient.getJsonWithHeaders(
         url = BiliApiEndpoints.RegionFeedRcmd,
         params = mapOf(
           "display_id" to page.toString(),
@@ -130,18 +154,22 @@ internal class HomeVideoRepository(
           "device" to "web",
           "plat" to "30",
         ),
-        sessData = sessData,
+        headers = regionFeedHeaders(),
       ).rootObject()
       root.requireBiliCodeOk("region feed rcmd")
 
       val archives = root.obj("data")?.get("archives") as? JsonArray ?: emptyList()
-      archives
+      val videos = archives
         .mapNotNull { it.asObjectOrNull() }
         .filter { it.string("bvid").isNotBlank() }
         .map(VideoSummaryMappers::fromArchive)
+      Log.i(LogTag, "region feed rcmd tid=$feedRegionTid page=$page -> ${videos.size} items")
+      videos
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
+      // 不再静默吞:412/HTML 错误页/JSON 解析失败都留下原因,方便真机定位。
+      Log.w(LogTag, "region feed rcmd failed tid=$feedRegionTid page=$page: ${error.message}")
       emptyList()
     }
   }

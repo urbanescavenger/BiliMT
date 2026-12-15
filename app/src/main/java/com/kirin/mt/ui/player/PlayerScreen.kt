@@ -73,6 +73,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -85,14 +86,17 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kirin.mt.R
 import com.kirin.mt.core.model.SourceBili
+import com.kirin.mt.core.model.SourceHongguo
 import com.kirin.mt.core.model.VideoSummary
 import com.kirin.mt.core.model.isWatchCompleted
 import com.kirin.mt.core.model.shouldAdvanceToNextHistoryEpisode
 import com.kirin.mt.core.network.BiliApiCodeException
 import com.kirin.mt.core.network.FavoriteFolder
 import com.kirin.mt.core.network.VideoRepository
+import com.kirin.mt.core.network.HongguoAppRepository
 import com.kirin.mt.core.player.AirJumpSegment
 import com.kirin.mt.core.player.BiliMediaDataSourceFactory
+import com.kirin.mt.core.player.HongguoDataSource
 import com.kirin.mt.core.player.CdnRewriter
 import com.kirin.mt.core.player.CdnSelection
 import com.kirin.mt.core.player.CdnSelector
@@ -121,9 +125,11 @@ import com.kirin.mt.core.player.VideoshotData
 import com.kirin.mt.core.player.createTvPlaybackLoadControl
 import com.kirin.mt.core.player.SabrLoadErrorHandlingPolicy
 import com.kirin.mt.core.youtube.YoutubeChannel
+import com.kirin.mt.core.storage.HongguoHistoryEntry
 import com.kirin.mt.core.youtube.YoutubeHistoryStore
 import com.kirin.mt.core.youtube.YoutubeLoadProgress
 import com.kirin.mt.core.youtube.YoutubeLoadStep
+import com.kirin.mt.core.youtube.YoutubePlaybackBlockedException
 import com.kirin.mt.core.youtube.sabr.SabrAwareDataSourceFactory
 import com.kirin.mt.core.youtube.sabr.SabrStreamRegistry
 import com.kirin.mt.core.youtube.sabr.media.HeightAwareAdaptiveTrackSelectionFactory
@@ -165,6 +171,8 @@ fun PlayerScreen(
   playbackRepository: PlaybackRepository,
   youtubeRepository: com.kirin.mt.core.youtube.YoutubeRepository,
   youtubeHistoryStore: YoutubeHistoryStore,
+  /** 红果本地播放历史(P11-341):红果匿名端无服务端历史,起播/保存进度写这里。 */
+  hongguoHistoryStore: com.kirin.mt.core.storage.HongguoHistoryStore,
   /** UP 面板「关注」的 YouTube 侧数据源(免登录,与频道主页那颗关注按钮同一份列表)。 */
   youtubeChannelStore: com.kirin.mt.core.youtube.YoutubeChannelStore,
   danmakuSettingsStore: DanmakuSettingsStore,
@@ -651,6 +659,16 @@ fun PlayerScreen(
         )
       }
     }
+    // 红果本地历史(P11-341):同步更新进度与真实时长(起播时 duration 未知,这里回填)。
+    if (activeRequest.source == SourceHongguo && activeRequest.hongguoSeriesId.isNotBlank()) {
+      runCatching {
+        hongguoHistoryStore.updatePosition(
+          seriesId = activeRequest.hongguoSeriesId,
+          positionMs = currentPositionMs,
+          durationMs = currentDurationMs,
+        )
+      }
+    }
   }
 
   suspend fun reportProgressNow(overrideProgressSeconds: Int? = null) {
@@ -938,7 +956,14 @@ fun PlayerScreen(
     return BiliPlayerActions.filter { control ->
       when (control) {
         PlayerControl.Like, PlayerControl.Coin, PlayerControl.Favorite, PlayerControl.ToView -> !hideInteraction
-        PlayerControl.Comment -> !displayRequest.isPgc && (displayRequest.aid > 0L || displayRequest.isYoutube)
+        PlayerControl.Comment ->
+      !displayRequest.isPgc &&
+        (
+          displayRequest.aid > 0L ||
+            displayRequest.isYoutube ||
+            (displayRequest.source == SourceHongguo &&
+              displayRequest.currentHongguoEpisodeId().isNotBlank())
+        )
         else -> true
       }
     }
@@ -962,6 +987,7 @@ fun PlayerScreen(
   fun currentControls(): List<PlayerControl> = when {
     alignedBiliLayout() -> BiliPlayerControls
     displayRequest.isYoutube -> YoutubePlayerControls
+    displayRequest.source == SourceHongguo -> HongguoPlayerControls
     else -> GenericPlayerControls
   }
 
@@ -1511,8 +1537,25 @@ fun PlayerScreen(
       PlayerPanel.RelatedVideos -> {
         val video = sidePanelVideos.getOrNull(focusedPanelIndex) ?: return
         coroutineScope.launch {
+          // 先存当前进度,再做可能耗时的红果详情补拉(网络),最后起播——顺序与旧行为一致
+          // (save 在前),只是把 suspend 的 hongguoDetail 放进协程(P11-341 编译修复)。
           saveAndReportProgressNow()
-          startPlaybackRequest(video.toPlaybackRequest(), clearMetadata = true)
+          val filled = video.source == SourceHongguo && video.tvboxLines.isEmpty()
+          // 红果卡只带元数据:点行进播放器前补拉详情拿全量分集(镜像 AppShell 卡片点击的
+          // hongguoDetail 分支);失败原样起播,落到「无可用线路」错误态与卡片点击失败同语义。
+          val resolved = if (filled) {
+            runCatching {
+              videoRepository.hongguoDetail(video.bvid.removePrefix(HongguoAppRepository.SeriesPrefix))
+            }.getOrNull() ?: video
+          } else {
+            video
+          }
+          val nextRequest = if (filled) {
+            video.toHongguoPlaybackRequest(resolved)
+          } else {
+            resolved.toPlaybackRequest()
+          }
+          startPlaybackRequest(nextRequest, clearMetadata = true)
         }
         return
       }
@@ -1636,12 +1679,21 @@ fun PlayerScreen(
       PlayerControl.Up -> openUpVideos(UpVideoOrderLatest)
       PlayerControl.Related -> {
         // 播放列表场景:相关 = 队列后续(与自动连播同源同序,不依赖在线接口成败);
-        // 单视频或已在队列末 → 走在线相关(YouTube /next,B站 related)。
+        // 单视频或已在队列末 → 走在线相关(YouTube /next,B站 related,红果热榜)。
         val cur = playQueue.indexOfFirst { it.bvid == displayRequest.bvid }
         val queueRest = if (playQueue.size > 1 && cur in 0 until playQueue.lastIndex) {
           playQueue.drop(cur + 1)
         } else {
           null
+        }
+        // 红果 request 没有 bvid(toPlaybackRequest 置空),在线相关键改用 hongguo:<series>
+        // (卡片 bvid 形态,VideoRepository 据此走红果分支;B站/YouTube 键不变)。
+        val relatedKey = if (
+          displayRequest.source == SourceHongguo && displayRequest.hongguoSeriesId.isNotBlank()
+        ) {
+          HongguoAppRepository.SeriesPrefix + displayRequest.hongguoSeriesId
+        } else {
+          displayRequest.bvid
         }
         openVideoListPanel(
           panel = PlayerPanel.RelatedVideos,
@@ -1650,7 +1702,7 @@ fun PlayerScreen(
           queueRest ?: if (displayRequest.isYoutube) {
             videoRepository.getYoutubeRelatedVideos(displayRequest.bvid)
           } else {
-            videoRepository.getRelatedVideos(displayRequest.bvid)
+            videoRepository.getRelatedVideos(relatedKey)
           }
         }
       }
@@ -1737,7 +1789,30 @@ fun PlayerScreen(
         // P11-99c:标记移到预算判定**之前**(预算耗尽的最后一击也标记,手动重试同样能 HLS 接上);
         // 重试用独立 errorRetryCount(MaxErrorAutoRetry=3,容纳 SABR→DASH→HLS 三级),不再烧
         // stall 看门狗预算;isPlaying 清零;超限置 Failed 交用户手动重试。
-        if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && activeRequest.isYoutube) {
+        // P11-342 测试期(同 Mobile):直链档 403 不走 error-retry 自动重载,显式 Failed + 取证。
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+          (playerState as? PlayerScreenState.Ready)?.info?.directAbrLadder == true
+        ) {
+          val dse = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+          val uri = dse?.dataSpec?.uri?.toString()
+          val paramKeys = uri?.substringAfter('?', "")?.substringBefore('#')?.split('&')
+            ?.mapNotNull { p -> p.substringBefore('=').takeIf { it.isNotEmpty() } } ?: emptyList()
+          val watched = listOf("ip", "expire", "ei", "c", "pot", "n", "alr", "rn", "req0")
+            .filter { it in paramKeys }
+          Log.w(
+            PlayerPlaybackLogTag,
+            "direct ladder 403(不兜底重载,取证 P11-342): pos=${player.currentPosition}ms " +
+              "code=${dse?.responseCode ?: "?"} watchedKeys=$watched allKeys=$paramKeys " +
+              "rangeHdr=${dse?.dataSpec?.httpRequestHeaders?.get("Range") ?: "-"} " +
+              "dataSpecPos=${dse?.dataSpec?.position ?: -1}/${dse?.dataSpec?.length ?: -1}",
+          )
+          playerState = PlayerScreenState.Failed("直链 403 待根治(P11-342): ${error.message}")
+          return
+        }
+        // P11-342:直链档 403 不标记(同 Mobile——防连坐跳过 NewPipe 自合成 DASH 兜底)。
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && activeRequest.isYoutube &&
+          (playerState as? PlayerScreenState.Ready)?.info?.directAbrLadder != true
+        ) {
           SabrStreamRegistry.markDashFallbackFailed(activeRequest.bvid)
         }
         if (errorRetryCount < MaxErrorAutoRetry) {
@@ -1797,8 +1872,11 @@ fun PlayerScreen(
         // 不再停留在"请求档"(修 Auto「显示2160实际360p」)。
         // 用高度匹配(而非 quality.description)——B 站 description 是 "1080P"/"4K" 非 "${h}p"。
         val h = videoSize.height
-        if (h > 0) {
-          val info = (playerState as? PlayerScreenState.Ready)?.info
+        val sizeInfo = (playerState as? PlayerScreenState.Ready)?.info
+        // 红果是单档固定流(无变体轨/无 ABR):dummy 轨 height/id 不代表实际档,按高度匹配
+        // 会把高亮错拉到 qualities 首档(显示≠实际)。请求档即实际档,跳过重映射(P11-340)。
+        if (h > 0 && sizeInfo?.hongguoStream == null) {
+          val info = sizeInfo
           // 按高度就近匹配画质档:qualities 按高度去重、id 是各分辨率代表 itag,而实际解码轨可能是
           // 同分辨率下的另一 codec 变体(不同 itag),精确 id 匹配会 miss → 高亮停在请求档。故取各档
           // 代表轨高度与 h 最近的档位,保证「显示=实际播放」。
@@ -2117,15 +2195,17 @@ fun PlayerScreen(
         // alpha.27:包一层 SabrAwareDataSourceFactory——sabr:// URI(YouTube SABR 流)交 SabrStreamingDataSource
         //(走 SabrStreamRegistry 查表 + SabrClient 驱动 init/seg),其余 http/https(B站 + YouTube 回退)走 OkHttp。
         // 一处包装,非 sabr 流不受影响;SABR track segmentBase=null → 走下方 progressive MergingMediaSource 分支。
-        val dataSourceFactory = DefaultDataSource.Factory(
-          context,
-          SabrAwareDataSourceFactory(
-            BiliMediaDataSourceFactory(
-              client = playbackHttpClient,
-              headers = effectiveInfo.headers,
-            ).create(),
-          ),
-        )
+        val dataSourceFactory: DataSource.Factory =
+          effectiveInfo.hongguoStream?.let { HongguoDataSource.Factory(it) }
+            ?: DefaultDataSource.Factory(
+              context,
+              SabrAwareDataSourceFactory(
+                BiliMediaDataSourceFactory(
+                  client = playbackHttpClient,
+                  headers = effectiveInfo.headers,
+                ).create(),
+              ),
+            )
         // P11-120:字幕专用短超时数据源(不走 SabrAwareDataSourceFactory——字幕恒是 http(s) 的 timedtext URL,
         // 与 sabr:// 无关)。5s/8s 超时是防线②:黑洞时快速失败,不长时间占住 loader。
         val subtitleDataSourceFactory = DefaultDataSource.Factory(
@@ -2208,11 +2288,14 @@ fun PlayerScreen(
         // P11-120:换视频重置字幕为关闭(不跨视频继承用户的字幕选择)。
         selectedSubtitleTrackId = null
         // 黑屏画质熔断:零帧重试 ≥2 次后启动,起始档压到 BlackFrameHeightCap(与手动选档取小)。
-        val startQualityHeight = if (effectiveInfo.isSabrSingle()) {
-          youtubeStartQuality.startHeight?.let { minOf(it, blackFrameHeightCap) }
+        // P11-342:直链全阶梯档同样锁意图档(同 Mobile;黑屏熔断 cap 照套)。
+        val startQualityHeight = when {
+          effectiveInfo.isSabrSingle() -> youtubeStartQuality.startHeight?.let { minOf(it, blackFrameHeightCap) }
             ?: blackFrameHeightCap.takeIf { it != Int.MAX_VALUE }
-        } else {
-          null
+          effectiveInfo.directAbrLadder -> effectiveInfo.videoTracks
+            .firstOrNull { it.id == effectiveInfo.selectedQuality.id }?.height
+            ?.takeIf { it > 0 }?.let { minOf(it, blackFrameHeightCap) }
+          else -> null
         }
         abrSelectionFactory.startupLockHeight = startQualityHeight
       // C1(2026-09-20):同时把 videoId 给选档 —— 让它从进程级记忆里读到
@@ -2290,6 +2373,27 @@ fun PlayerScreen(
             )
           }
         }
+        // 红果起播即写入本地播放历史(P11-341,匿名端无服务端历史):一部剧一张卡,记录最近
+        // 分集与起点,供历史 tab 展示与续播。duration 起播时未知(PlaybackInfo.durationMs=0),
+        // 由 saveProgressNow 的 updatePosition 回填;网页回退分集(无 vid)不记录。
+        if (activeRequest.source == SourceHongguo &&
+          activeRequest.hongguoSeriesId.isNotBlank() &&
+          activeRequest.currentHongguoEpisodeId().isNotBlank()
+        ) {
+          runCatching {
+            hongguoHistoryStore.recordPlay(
+              HongguoHistoryEntry(
+                seriesId = activeRequest.hongguoSeriesId,
+                title = activeRequest.title,
+                coverUrl = activeRequest.coverUrl,
+                episodeVid = activeRequest.currentHongguoEpisodeId(),
+                episodeIndex = activeRequest.tvboxEpisodeIndex,
+                positionMs = startPositionMs,
+                lastPlayedAtMs = System.currentTimeMillis(),
+              ),
+            )
+          }
+        }
         PlayerScreenState.Ready(info)
       }
       } ?: run {
@@ -2308,13 +2412,25 @@ fun PlayerScreen(
       throw error
     } catch (error: Exception) {
       Log.e(PlayerPlaybackLogTag, "playback launch failed: ${error.message}", error)
-      PlayerScreenState.Failed(error.message.orEmpty())
+      PlayerScreenState.Failed(
+        if (error is YoutubePlaybackBlockedException) {
+          context.getString(R.string.player_error_youtube_blocked)
+        } else {
+          error.message.orEmpty()
+        },
+      )
     }
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
       Log.e(PlayerPlaybackLogTag, "playback launch failed: ${error.message}", error)
-      playerState = PlayerScreenState.Failed(error.message.orEmpty())
+      playerState = PlayerScreenState.Failed(
+        if (error is YoutubePlaybackBlockedException) {
+          context.getString(R.string.player_error_youtube_blocked)
+        } else {
+          error.message.orEmpty()
+        },
+      )
     } finally {
       playbackLaunchJob = null
     }
@@ -2663,6 +2779,8 @@ fun PlayerScreen(
   }
 
   LaunchedEffect(danmakuSettings.enabled, displayRequest.cid) {
+    // 红果走下面单独的 series/vid effect；这里不能清空刚加载好的红果弹幕。
+    if (displayRequest.source == SourceHongguo) return@LaunchedEffect
     danmakuEntries = emptyList()
     danmakuLoadedCid = 0L
     val cid = displayRequest.cid
@@ -2678,6 +2796,31 @@ fun PlayerScreen(
     danmakuEntries = result.getOrDefault(emptyList())
     danmakuLoadedCid = cid
     Log.i(PlayerDanmakuLogTag, "Loaded danmaku cid=$cid count=${danmakuEntries.size}")
+  }
+
+  // 红果定时弹幕：按 series + 当前选集 vid 加载；cid 恒 0，故不能复用上面的 B 站 effect。
+  LaunchedEffect(
+    danmakuSettings.enabled,
+    displayRequest.source,
+    displayRequest.hongguoSeriesId,
+    displayRequest.currentHongguoEpisodeId(),
+  ) {
+    if (displayRequest.source != SourceHongguo) return@LaunchedEffect
+    danmakuEntries = emptyList()
+    danmakuLoadedCid = 0L
+    if (!danmakuSettings.enabled) return@LaunchedEffect
+    val series = displayRequest.hongguoSeriesId
+    val episode = displayRequest.currentHongguoEpisodeId()
+    if (series.isBlank() || episode.isBlank()) return@LaunchedEffect
+    val result = runCatching {
+      playbackRepository.getHongguoDanmaku(series, episode)
+    }
+    result.onFailure { error ->
+      Log.w(PlayerDanmakuLogTag, "Failed to load hongguo danmaku series=$series vid=$episode", error)
+    }
+    danmakuEntries = result.getOrDefault(emptyList())
+    danmakuLoadedCid = 0L
+    Log.i(PlayerDanmakuLogTag, "Loaded hongguo danmaku series=$series vid=$episode count=${danmakuEntries.size}")
   }
 
   LaunchedEffect(seekPreviewSpritesEnabled, displayRequest.bvid, displayRequest.cid) {

@@ -1,5 +1,6 @@
 package com.kirin.mt.core.network
 
+import android.util.Log
 import com.kirin.mt.core.model.SourceHongguo
 import com.kirin.mt.core.model.TvboxEpisode
 import com.kirin.mt.core.model.TvboxLine
@@ -31,7 +32,11 @@ import java.util.concurrent.TimeUnit
  * 卡片复用 TVBox 线路心智:单线路 [TvboxLine],分集 URL=播放页地址(播放时懒解析直链)。
  * 失败静默(网页改版/网络抖动按「无结果」落地,UI 落空态)。
  */
-class HongguoRepository(private val client: OkHttpClient) {
+class HongguoRepository(
+  private val client: OkHttpClient,
+  /** App 端数据源(GPL-3.0 `:hongguo-core`)；失败/为空时回退网页 3 集链路。 */
+  private val appRepository: HongguoAppRepository? = null,
+) {
 
   /** 搜索放宽到 10s/15s(单请求链路,SSR 数据路由 ~15KB 响应)。 */
   private val httpClient = client.newBuilder()
@@ -50,6 +55,8 @@ class HongguoRepository(private val client: OkHttpClient) {
    * 字面加号,统一改 `%20`。永不抛错(最差空列表)。
    */
   suspend fun search(keyword: String): List<VideoSummary> = withContext(Dispatchers.IO) {
+    // 优先 App 端搜索：免费分集可完整播放，不再受网页匿名端 3 集限制。
+    appRepository?.search(keyword)?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
     try {
       val encoded = URLEncoder.encode(keyword, "UTF-8").replace("+", "%20")
       val url = "$Site/search/$encoded?__loader=$SearchLoaderId"
@@ -60,11 +67,13 @@ class HongguoRepository(private val client: OkHttpClient) {
         // 纯文本/HTML 应答(改版、风控页)直接弃,只收 JSON。
         if (!body.trimStart().startsWith("{")) return@withContext emptyList()
         val page = json.decodeFromString(HongguoSearchPage.serializer(), body)
-        page.searchList
+        val items = page.searchList
           .filter { it.doc_type == DocTypeSeries }
           .mapNotNull { it.video_data }
           .filter { it.series_id.isNotBlank() && it.vid_list.isNotEmpty() }
           .map(::toVideoSummary)
+        Log.i(Tag, "旧网页搜索 kw=$keyword count=${items.size}")
+        items
       }
     } catch (e: CancellationException) {
       throw e
@@ -72,6 +81,21 @@ class HongguoRepository(private val client: OkHttpClient) {
       emptyList()
     }
   }
+
+  /** 红果推荐 Tab：官方 App 推荐流；失败时 [HongguoAppRepository] 内部回退网页首页。 */
+  suspend fun feed(page: Int = 1): List<VideoSummary> = appRepository?.feed(page).orEmpty()
+
+  /** 红果分集评论：官方 App 评论分页；App 层失败时首屏回退网页公开评论。 */
+  suspend fun comments(
+    seriesId: String,
+    episodeId: String,
+    cursor: String = "",
+  ): HongguoCommentPage =
+    appRepository?.comments(seriesId, episodeId, cursor)
+      ?: HongguoCommentPage(emptyList(), hasMore = false, nextCursor = "", total = 0)
+
+  /** 搜索结果/推荐卡点开时补全完整分集（App 端详情页 SSR 的 vid_list 是全量）。 */
+  suspend fun detail(seriesId: String): VideoSummary? = appRepository?.detail(seriesId)
 
   /** 一部剧 → 一张卡:单线路「红果短剧」,分集=播放页 URL(播放时懒解析 main_url 直链)。 */
   private fun toVideoSummary(series: HongguoVideoData): VideoSummary {
@@ -112,6 +136,7 @@ class HongguoRepository(private val client: OkHttpClient) {
     /** 搜索条目 doc_type=23 为剧集(其余为用户/话题等,弃)。 */
     const val DocTypeSeries = 23
     const val OwnerName = "红果短剧"
+    const val Tag = "HongguoWeb"
     const val LineName = "红果短剧"
     const val BadgeFallback = "短剧"
   }

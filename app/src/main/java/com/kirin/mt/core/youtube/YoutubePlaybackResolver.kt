@@ -32,8 +32,11 @@ import com.kirin.mt.core.youtube.newpipe.NewPipePoTokenGenerator
 import com.kirin.mt.core.youtube.piped.PipedClient
 import com.kirin.mt.core.youtube.piped.PipedStreams
 import com.kirin.mt.core.youtube.piped.PipedStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -148,6 +151,18 @@ class YoutubePlaybackResolver(
     val videoId = request.bvid
     var lastError: String? = null
     var havePlayable = false
+    // 2026-12-14:NewPipe 的 LOGIN_REQUIRED 此前只进日志、被 runCatching 吞成 null,最终错误因此
+    // 退化成「no decodable」(真机 12:22~12:24 现场)。这里把它留作最终错误文案,并让本 resolve
+    // 在第一次撞上 bot 闸后不再重复调 NewPipe——同一 IP 上继续重试只会延长拦截窗口。
+    var botBlocked = false
+    fun noteNewPipeFailure(e: Throwable) {
+      val reason = e.message?.takeIf { it.isNotBlank() }
+      if (reason != null) lastError = reason
+      if (isBotBlockedReason(reason)) botBlocked = true
+    }
+    fun throwIfBotBlocked() {
+      if (botBlocked) throw YoutubePlaybackBlockedException(lastError ?: "YouTube LOGIN_REQUIRED")
+    }
 
     // P11-126:剩余预算。deadlineMs<=0 视为不限(移动端与既有调用点不传 → 行为与今天完全一致)。
     fun remainingMs(): Long = if (deadlineMs <= 0L) Long.MAX_VALUE else (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -158,6 +173,43 @@ class YoutubePlaybackResolver(
     val dashFirst = deliveryPriority == YoutubeDeliveryPriority.Dash
     val webSabrFirst = deliveryPriority == YoutubeDeliveryPriority.WebSabr
 
+    // ── P11-342:visionOS 直链档(播放优先级第 4 档)——选中时**最优先**直通 ──
+    // GAPIS base + visionOS UA 匿名签名直链,免 PO token/WebView/n 解密(RAK 实测普通+attestation
+    // 均过,docs probe §7.3;VISIONOS=社区验证的 GVS 配额豁免 client 可长播)。曾并列的 IOS 档已删
+    // (2026-08 起 IOS 需 GVS PO token,无 token 仅 ~1MB 配约 1 分钟,结构性死刑)。
+    // 档位语义与 Dash/WebSabr 一致=「先走这条路」,不进兜底链:单臂失败即落下方现有全链
+    // (NewPipe 主链),选中失败也不比默认档更糟;未选中整块跳过。
+    val directArm = when (deliveryPriority) {
+      YoutubeDeliveryPriority.VisionOsDirect -> InnerTubeClient.Client.VISION_OS to true
+      else -> null
+    }
+    if (directArm != null) {
+      val (armClient, armGapis) = directArm
+      val armLabel = armClient.name.replace("_", "")
+      val directInfo = runCatchingCancellable {
+        buildPlaybackInfoFromDirect(
+          videoId, armLabel, armClient, armGapis,
+          codecCapability, codecPreference, request, youtubeDefaultQuality, youtubeStartQuality,
+          // P11-342:visionOS 档开**全阶梯入 MPD**(真机 19:43 反馈「一直在480」——单轨 MPD 只有
+          // 起播意图档一条,无档可升)。Phase 0 已验证 HeightAware 判据引擎可在合成 MPD 跑
+          // (IOS 档实测 1s 爬 6 档);起播锁意图档 → 首帧 release → ABR 自由爬。
+          fullLadder = true,
+        )
+      }.onFailure {
+        Log.w(Tag, "direct 链异常($armLabel): ${it::class.simpleName}: ${it.message}", it)
+      }.getOrNull()
+      if (directInfo != null) {
+        YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
+        Log.i(
+          Tag,
+          "direct playback ready: arm=$armLabel videoId=$videoId → 合成 MPD DASH " +
+            "(qualities=${directInfo.qualities.size} video=${directInfo.videoTracks.size} audio=${directInfo.audioTracks.size})"
+        )
+        return@withContext directInfo
+      }
+      Log.w(Tag, "direct 臂 $armLabel 未产出 → 落现有链(Piped/WEB-SABR/NewPipe/WEB last resort)")
+    }
+
     // ── Piped 后端 opt-in（实验:对齐 LibreTube 默认 Piped 路径,修 RELOAD_PLAYER_RESPONSE 死循环）──
     // 用户在设置开 youtubeUsePiped 后,先走 Piped `/streams/{videoId}`。Piped 实例自带 poToken 请求
     // YouTube,回**已 attested 的 WEB-bound** ustreamerConfig(见 [docs/youtube-hd-playback.md]
@@ -167,7 +219,7 @@ class YoutubePlaybackResolver(
       val cfg = appSettingsStore.settings.first()
       if (cfg.youtubeUsePiped) {
         val instance = cfg.pipedInstanceUrl.ifBlank { DEFAULT_PIPED_INSTANCE }
-        val piped = runCatching { pipedClient.fetchStreams(videoId, instance) }.getOrNull()
+        val piped = runCatchingCancellable { pipedClient.fetchStreams(videoId, instance) }.getOrNull()
         if (piped != null &&
           !piped.serverAbrStreamingUrl.isNullOrBlank() &&
           !piped.videoPlaybackUstreamerConfig.isNullOrBlank()
@@ -344,7 +396,7 @@ class YoutubePlaybackResolver(
       )
     }
     if (webSabrFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
-      val webSabr = runCatching {
+      val webSabr = runCatchingCancellable {
         buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
       }.onFailure {
         // P11-125:这条链整条包 runCatching——不落证就等于「失败且不知道为什么」。
@@ -381,12 +433,16 @@ class YoutubePlaybackResolver(
     // youtubeDeliveryPriority=Dash(用户设「DASH 优先」):先走 DASH 自合成兜底,成功直接返回;失败才落 SABR。
     // 逃生通道——慢 SABR 首段(googlevideo 服务器 >10s 才送首段)会被 8s stall 看门狗误判完整重建。
     if (dashFirst) {
-      val dashFirstRes = runCatching { buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality) }.getOrNull()
+      val dashFirstRes = runCatchingCancellable {
+        buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+      }.getOrNull()
       if (dashFirstRes != null) {
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
         Log.i(Tag, "NewPipe-first(DASH 优先) → DASH/HLS playback ready: videoId=$videoId → ${if (dashFirstRes.remoteHlsManifestUrl != null) "HLS" else "DASH"}")
         return@withContext dashFirstRes
       }
+      // 2026-12-14:bot 闸命中即短路——同一 IP 上继续 DASH/SABR 重试只会延长拦截窗口。
+      throwIfBotBlocked()
     }
     val np = if (SabrStreamRegistry.reloadCount(videoId) > 0) {
       Log.w(Tag, "SABR dead-loop guard: videoId=$videoId 已 RELOAD(reloadCount=${SabrStreamRegistry.reloadCount(videoId)})→ 跳过重建,直接 DASH/HLS 兜底")
@@ -397,8 +453,12 @@ class YoutubePlaybackResolver(
       buildSabrSessionFromNewPipe(
         videoId, poToken, youtubeDefaultQuality, youtubeStartQuality,
         preferredAudioTrackId = request.preferredAudioTrackId,
+        onFailure = ::noteNewPipeFailure,
       )
     }
+    // 2026-12-14:主链第一次 getInfo 就被 bot 闸拒 → 立即停,不再走 DASH 兜底/WEB last resort
+    // (它们要么再调同一个 getInfo,要么只回 SABR-only 响应,都是白打请求)。
+    throwIfBotBlocked()
     if (np != null) {
       YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
       val sabrClient = SabrClient(httpClient)
@@ -447,7 +507,7 @@ class YoutubePlaybackResolver(
           (SabrStreamRegistry.isDashFallbackFailed(videoId) ||
             (SabrStreamRegistry.reloadCount(videoId) > 0 && poToken != null))
       if (webSabrDue) {
-        val webSabr = runCatching {
+        val webSabr = runCatchingCancellable {
           buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
         }.onFailure {
           // P11-125:同上——兜底段失败也必须留证。
@@ -461,15 +521,18 @@ class YoutubePlaybackResolver(
         }
         SabrStreamRegistry.markWebSabrFailed(videoId)
         Log.w(Tag, "WEB-SABR 兜底未产出 → 落 DASH 兜底(探针取证随行)")
-        runCatching { probeWebDashChain(videoId, poToken, signatureTimestamp) }
+        runCatchingCancellable { probeWebDashChain(videoId, poToken, signatureTimestamp) }
           .onFailure { Log.w(Tag, "P11-101 probe threw: ${it.message}") }
       }
-      val npDash = runCatching { buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality) }.getOrNull()
+      val npDash = runCatchingCancellable {
+        buildDashFallbackFromNewPipe(videoId, 0L, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+      }.getOrNull()
       if (npDash != null) {
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
         Log.i(Tag, "NewPipe-first → DASH/HLS 兜底 playback ready: videoId=$videoId → ${if (npDash.remoteHlsManifestUrl != null) "HLS" else "DASH"}")
         return@withContext npDash
       }
+      throwIfBotBlocked()
     }
     Log.w(Tag, "NewPipe-first 全空(SABR+DASH 兜底均失败)→ 落 WEB /player last resort(classic WEB SABR reload-closure / classic DASH)")
 
@@ -498,7 +561,12 @@ class YoutubePlaybackResolver(
     while (clientIdx < clients.size) {
       val client = clients[clientIdx]
       clientIdx++
-      val player = runCatching { postPlayer(videoId, client = client, poToken = poToken, signatureTimestamp = signatureTimestamp) }.getOrNull()
+      currentCoroutineContext().ensureActive()
+      val playerResult = runCatchingCancellable {
+        postPlayer(videoId, client = client, poToken = poToken, signatureTimestamp = signatureTimestamp)
+      }
+      playerResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }?.let { lastError = it }
+      val player = playerResult.getOrNull()
       if (!player.isPlayable()) {
         val status = player?.obj("playabilityStatus")?.stringOrNull("status")
         val reason = player?.playabilityReason()
@@ -506,7 +574,7 @@ class YoutubePlaybackResolver(
         // LOGIN_REQUIRED(bot 检测)→ 立即短路,不回退(对齐 FreeTubeAndroid L517-519)。
         if (status == "LOGIN_REQUIRED") {
           Log.w(Tag, "player $client LOGIN_REQUIRED (bot) → short-circuit, no fallback (videoId=$videoId reason=$reason)")
-          throw YoutubeApiException(0, "", "YouTube playback blocked: $reason")
+          throw YoutubePlaybackBlockedException("YouTube playback blocked: $reason")
         }
         // 年龄限制 → 追加 WEB_EMBEDDED 回退(对齐 FreeTubeAndroid L476 只认 'Sign in to confirm your age')。
         if (client == InnerTubeClient.Client.WEB && reason == "Sign in to confirm your age") {
@@ -528,6 +596,11 @@ class YoutubePlaybackResolver(
       allAdaptive += adaptive
       allCombined += (adaptive + progressive).filter { it.kind == Kind.Video && it.combined }
       Log.i(Tag, "$client formats: adaptive=${adaptive.size} progressive=${progressive.size}")
+      // 2026-12-14:playable=OK 但一条 url/cipher 都解析不出(新版 YouTube 对匿名请求只回
+      // serverAbrStreamingUrl)。此前这被当成"成功",最终错误退化成 no decodable;保留原因供最终报错。
+      if (adaptive.isEmpty() && progressive.isEmpty()) {
+        lastError = lastError ?: "$client playable=OK but adaptive/progressive 无 url/cipher(SABR-only)"
+      }
       // 诊断:dump streamingData 原始结构,定位 adaptive=0 是「token 没被应用(有 adaptive 但 url 空)」
       // 还是「guest 不给 adaptive(无 adaptiveFormats)」。§6.7 row 25。
       val rawAdaptive = streamingData.array("adaptiveFormats") ?: emptyList()
@@ -604,7 +677,7 @@ class YoutubePlaybackResolver(
           SabrStreamRegistry.resetReloadCount(videoId)
           val reloadCount = SabrStreamRegistry.reloadCount(videoId)
           Log.i(Tag, "SABR reload path: videoId=$videoId reload#$reloadCount tokenLen=${reloadToken.length}")
-          val rp = runCatching { buildSabrSessionFromReloadPlayer(videoId, reloadToken, poToken, youtubeDefaultQuality) }.getOrNull()
+          val rp = runCatchingCancellable { buildSabrSessionFromReloadPlayer(videoId, reloadToken, poToken, youtubeDefaultQuality) }.getOrNull()
           if (rp != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
             val sabrClient = SabrClient(httpClient)
@@ -630,7 +703,9 @@ class YoutubePlaybackResolver(
           // alpha.88:RELOAD 闭环兜底(对齐 LibreTube SABR RELOAD 崩后落 streams.dash)——用 NewPipe getInfo
           // 的 dashMpdUrl(android streamingData manifest)直喂 DashMediaSource,≤1080p。
           // alpha.90:Phase 0 取证 dashMpdUrl 恒空 → 实际走 hlsUrl(visionOS Apple 平台原生 HLS)次选兜底。
-          val dashInfo = runCatching { buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality) }.getOrNull()
+          val dashInfo = runCatchingCancellable {
+            buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+          }.getOrNull()
           if (dashInfo != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
             val kind = if (dashInfo.remoteHlsManifestUrl != null) "HLS" else "DASH"
@@ -638,6 +713,7 @@ class YoutubePlaybackResolver(
             Log.i(Tag, "SABR reload → $kind 兜底 playback ready: videoId=$videoId manifest=${len}B → 远程 $kind")
             return@withContext dashInfo
           }
+          throwIfBotBlocked()
           Log.w(Tag, "DASH/HLS 兜底均空(dashMpdUrl+hlsUrl 无 manifest)→ 落常规 NewPipe harvest(会 RELOAD,但已无其它出口)")
         }
         val raws = rawAdaptive.mapNotNull { it as? JsonObject }
@@ -701,6 +777,7 @@ class YoutubePlaybackResolver(
           val npResult = buildSabrSessionFromNewPipe(
             videoId, poToken, youtubeDefaultQuality, youtubeStartQuality,
             preferredAudioTrackId = request.preferredAudioTrackId,
+            onFailure = ::noteNewPipeFailure,
           )
           if (npResult != null) {
             sabrSession = npResult.session
@@ -711,7 +788,9 @@ class YoutubePlaybackResolver(
             // alpha.90:NewPipe 无 SABR 数据时,getInfo 仍可能给 hlsUrl(visionOS Apple 平台原生 HLS 交付)→ 走
             // HLS 兜底,而非落已死的 classic n-decrypt(plasma WASM 致 n-decrypt 结构性失效)。复用 [buildDashFallbackFromNewPipe]
             //(内部再 getInfo 取 dashMpdUrl/hlsUrl,优先 DASH、次选 HLS)。两路均空才落 L399 classic。
-            val noSabrFallback = runCatching { buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality) }.getOrNull()
+            val noSabrFallback = runCatchingCancellable {
+              buildDashFallbackFromNewPipe(videoId, durationMs, request, youtubeDefaultQuality, youtubeStartQuality, onFailure = ::noteNewPipeFailure)
+            }.getOrNull()
             if (noSabrFallback != null) {
               YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
               val kind = if (noSabrFallback.remoteHlsManifestUrl != null) "HLS" else "DASH"
@@ -720,6 +799,7 @@ class YoutubePlaybackResolver(
               return@withContext noSabrFallback
             }
           }
+          throwIfBotBlocked()
           if (sabrSession != null) {
             YoutubeLoadProgress.emit(YoutubeLoadStep.BuildSession)
             val sabrClient = SabrClient(httpClient)
@@ -752,7 +832,9 @@ class YoutubePlaybackResolver(
     // 对齐 FreeTubeAndroid:不再发无 token 诊断探针(§6.7 row 65)——纯诊断,poToken != null 时必发,
     // 直接翻倍 /player 请求量,放大 bot 特征。删掉后每视频只发 1 次 WEB /player(带 token)。
     if (!havePlayable) {
-      throw YoutubeApiException(0, "", "YouTube playback blocked: ${lastError ?: "no streamingData"}")
+      val reason = lastError
+      if (isBotBlockedReason(reason)) throw YoutubePlaybackBlockedException(reason!!)
+      throw YoutubeApiException(0, "", "YouTube playback blocked: ${reason ?: "no streamingData"}")
     }
 
     val videoCandidates = allAdaptive.filter { it.kind == Kind.Video && !it.combined }
@@ -804,7 +886,11 @@ class YoutubePlaybackResolver(
         )
       }
     }
-    throw YoutubeApiException(0, "", "YouTube no decodable video/audio formats")
+    // 2026-12-14:把真实原因带进最终错误。此前上游 LOGIN_REQUIRED 被吞掉,这里只剩
+    // "no decodable"(真机 UI 就是这么显示的),看起来像解码器坏了。
+    val reason = lastError
+    if (isBotBlockedReason(reason)) throw YoutubePlaybackBlockedException(reason!!)
+    throw YoutubeApiException(0, "", "YouTube no decodable video/audio formats" + (reason?.let { " ($it)" } ?: ""))
   }
 
   private fun buildInfo(
@@ -817,6 +903,13 @@ class YoutubePlaybackResolver(
     audioUrl: String,
     allQualities: List<PlaybackQuality>,
     allAudioTracks: List<ParsedFormat> = emptyList(),
+    /**
+     * P11-342:全阶梯入 MPD(带宽自适应升降)——visionOS 直链档启用(真机 19:43「一直在480」
+     * 后开:单轨无档可升);Phase 0 已验证 HeightAware 判据引擎可在合成 MPD 上跑。
+     * 非空 → videoTracks = 选中轨 + 其余各档(各自独立签名 url/segmentBase),供 ExoPlayer
+     * AdaptiveTrackSelection 档间切换;空 = 现行为仅选中单轨(其余调用点零变化)。
+     */
+    ladderFormats: List<ParsedFormat> = emptyList(),
   ): PlaybackInfo {
     val selectedQuality = PlaybackQuality(id = videoFmt.itag, description = videoFmt.qualityLabel)
     // 清晰度面板列出全部可播(已硬件过滤)的 adaptive 档位；progressive 兜底只一项。
@@ -867,6 +960,27 @@ class YoutubePlaybackResolver(
       "resolve ok: $kindLabel itag=${videoFmt.itag}; nDecrypt=${if (videoUrl.contains("n=")) "left" else "applied"}; " +
         "dash=${if (videoFmt.toSegmentBase() != null) "yes" else "no"}; qualities=${qualities.size}; audioTracks=${availableAudioTracks.size}",
     )
+    // P11-342 Phase 0:ladderFormats 非空时全阶梯入 MPD(选中轨在首),观察 ExoPlayer 带宽 ABR
+    // 升降行为;selectedQuality 仍为起播意图档,实际 active 档以 onTracksChanged selected(id=itag)
+    // 日志为准(α9X 曾观察 on-demand DASH「从低起步且不爬」——Phase 0 即为复验该疑点)。
+    val infoVideoTracks = if (ladderFormats.isEmpty()) {
+      listOf(videoTrack)
+    } else {
+      (listOf(videoFmt to videoUrl) + ladderFormats.filterNot { it.itag == videoFmt.itag }.map { it to it.url })
+        .map { (fmt, u) ->
+          PlaybackTrack(
+            id = fmt.itag,
+            baseUrl = u,
+            backupUrls = emptyList(),
+            bandwidth = fmt.bitrate,
+            codecs = fmt.codecs,
+            width = fmt.width,
+            height = fmt.height,
+            mimeType = fmt.mimeType,
+            segmentBase = fmt.toSegmentBase(),
+          )
+        }
+    }
     return PlaybackInfo(
       bvid = videoId,
       cid = 0L,
@@ -874,10 +988,12 @@ class YoutubePlaybackResolver(
       durationMs = durationMs,
       qualities = qualities,
       selectedQuality = selectedQuality,
-      videoTracks = listOf(videoTrack),
+      videoTracks = infoVideoTracks,
       audioTracks = audioTracks,
       headers = YoutubePlaybackHeaders,
       availableAudioTracks = availableAudioTracks,
+      // P11-342:全阶梯入 MPD 会话 → 播放器按意图档锁起播(非 SABR 历史不锁致 144 起播)。
+      directAbrLadder = ladderFormats.isNotEmpty(),
     )
   }
 
@@ -938,9 +1054,15 @@ class YoutubePlaybackResolver(
     // 再吞一层,结果只剩一句 "WEB /player failed → abort",连 message 都没有。
     // 「1ms 内瞬时抛错」(会话数据/参数/WebView 状态)与「30s 网络超时」修法完全不同,故先落证再抛。
     val startedAt = System.currentTimeMillis()
-    return runCatching {
+    // 2026-12-14:协程取消必须原样重抛。此前这里用 runCatching,它会把 CancellationException
+    // (真机 "The coroutine scope left the composition")当成普通失败,于是已离开 composition 的
+    // 解析链还要再打一发 OkHttp 兜底——取消信号被"覆盖"成一次新请求。
+    currentCoroutineContext().ensureActive()
+    return try {
       innerTubeClient.postJson("/player", payload, client = client, poToken = poToken, viaWebView = useWebView, contextOverride = contextOverride, cookieOverride = cookieOverride, visitorOverride = visitorOverride, uaOverride = uaOverride)
-    }.getOrElse { e ->
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
       val costMs = System.currentTimeMillis() - startedAt
       if (useWebView) {
         Log.w(Tag, "postPlayer $client viaWebView failed after ${costMs}ms (${e::class.simpleName}: ${e.message}) → fallback OkHttp viaWebView=false", e)
@@ -1233,10 +1355,15 @@ class YoutubePlaybackResolver(
      * 此前这条主链**完全不看它**(签名里就没有 request)⇒ 「SABR 优先」档位下切轨恒无效。
      */
     preferredAudioTrackId: String? = null,
+    /** 失败原因回调:resolve 用它把 LOGIN_REQUIRED 留作最终错误文案(2026-12-14)。 */
+    onFailure: ((Throwable) -> Unit)? = null,
   ): NewPipeSabrResult? {
+    // getInfo 是阻塞网络调用,协程取消不会打断它——取消后不要再发起新请求。
+    currentCoroutineContext().ensureActive()
     val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         Log.w(Tag, "NewPipe getInfo failed: ${it.message}")
+        onFailure?.invoke(it)
         return null
       }
     val sabrUrlRaw = info.serverAbrStreamingUrl
@@ -1568,7 +1695,7 @@ class YoutubePlaybackResolver(
     var sd: ReloadSabrData? = null
     var usedWeb = false
     if (webPoToken != null) {
-      val webPlayer = runCatching { innerTubeClient.postWebPlayerReload(videoId, reloadToken, webPoToken) }
+      val webPlayer = runCatchingCancellable { innerTubeClient.postWebPlayerReload(videoId, reloadToken, webPoToken) }
         .getOrElse {
           Log.w(Tag, "WEB player reload failed: ${it.message} → visionOS fallback")
           null
@@ -1592,7 +1719,7 @@ class YoutubePlaybackResolver(
 
     // 3) WEB 失败/空 → visionOS reload 兜底(诊断对照;对受保护视频大概率也空)。
     if (sd == null) {
-      val vp = runCatching { innerTubeClient.postVisionOsPlayerReload(videoId, reloadToken) }
+      val vp = runCatchingCancellable { innerTubeClient.postVisionOsPlayerReload(videoId, reloadToken) }
         .getOrElse {
           Log.w(Tag, "visionOS player reload failed: ${it.message} → fallback")
           return null
@@ -1703,7 +1830,7 @@ class YoutubePlaybackResolver(
    */
   private suspend fun probeWebDashChain(videoId: String, poToken: String?, signatureTimestamp: Int?) {
     // ① attested WEB /player
-    val player = runCatching {
+    val player = runCatchingCancellable {
       postPlayer(videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp)
     }.getOrNull()
     if (player == null) {
@@ -1794,7 +1921,7 @@ class YoutubePlaybackResolver(
             cpn = queryParam(sabrData.sabrUrl, "cpn").orEmpty(),
             videoFormats = videoFormats,
           )
-          val result = runCatching {
+          val result = runCatchingCancellable {
             SabrClient(httpClient).fetch(session, SabrFetchRequest(isInit = true, streamType = SabrStreamType.VIDEO, videoItag = session.videoFormatId.itag))
           }.getOrNull()
           when (result) {
@@ -1871,10 +1998,18 @@ class YoutubePlaybackResolver(
     durationMs: Long,
     request: PlaybackRequest,
     youtubeDefaultQuality: YoutubeDefaultQuality = YoutubeDefaultQuality.Auto,
+    // P11-342 对齐:起播画质(P11-173 口径)——此前本臂缺这层且 Auto 取最高档(真机两直链档
+    // 恒 2160 同款旧口径),DASH 优先档一并补齐。
+    youtubeStartQuality: YoutubeStartQuality = YoutubeStartQuality.Q480,
+    /** 失败原因回调:resolve 用它把 LOGIN_REQUIRED 留作最终错误文案(2026-12-14)。 */
+    onFailure: ((Throwable) -> Unit)? = null,
   ): PlaybackInfo? {
+    // getInfo 是阻塞网络调用,协程取消不会打断它——取消后不要再发起新请求。
+    currentCoroutineContext().ensureActive()
     val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         Log.w(Tag, "兜底: NewPipe getInfo failed: ${it.message}")
+        onFailure?.invoke(it)
         return null
       }
     val resolvedDuration = if (durationMs > 0) durationMs else info.duration * 1000L
@@ -1931,12 +2066,17 @@ class YoutubePlaybackResolver(
       // 从 currentTracks.groups 读 height 用 toSortedSet 去重,故 720p 只有一个选项(VP9/H264 不重复列)。
       val distinctVideos = sortedVideos.distinctBy { it.height }
       val qualities = distinctVideos.map { PlaybackQuality(id = it.itag, description = "${it.height}p") }
-      // 选档:preferredQualityId 命中菜单用之(手动切清晰度);否则按默认画质设置(与 SABR defaultItag 同语义)。
+      // 选档:preferredQualityId 命中菜单用之(手动切清晰度);否则 **P11-173 同口径**
+      // (手动 > 起播画质 startHeight 上限取最高[全超取最低保可播] > 默认上限 > 双自动取最低档)——
+      // 对齐 [buildSabrPlaybackInfo] defaultItag;旧版缺 startHeight 层且 Auto→最高(与直链档同款旧口径)。
+      val startHeight = youtubeStartQuality.startHeight
       val maxHeight = youtubeDefaultQuality.maxHeight
       val defaultVideo = when {
+        startHeight != null -> distinctVideos.filter { it.height in 1..startHeight }.maxByOrNull { it.height }
+          ?: distinctVideos.minByOrNull { it.height }
         maxHeight != null -> distinctVideos.filter { it.height in 1..maxHeight }.maxByOrNull { it.height }
           ?: distinctVideos.minByOrNull { it.height }
-        else -> distinctVideos.maxByOrNull { it.height }
+        else -> distinctVideos.minByOrNull { it.height } // 双自动 → 最低档
       }
       val selectedVideo = request.preferredQualityId
         ?.takeIf { pid -> distinctVideos.any { it.itag == pid } }
@@ -2025,6 +2165,167 @@ class YoutubePlaybackResolver(
     // 第三级兜底由 Phase 1/2 的 WEB-DASH 接替。
     Log.w(Tag, "HLS 兜底已停用(P11-101 Step 0,media3 createFallbackOptions 崩溃+媒体段门控 403)→ 返回 null")
     return null
+  }
+
+  /**
+   * P11-342:匿名直链臂(播放优先级 [YoutubeDeliveryPriority.VisionOsDirect] 选中时在 [resolve] 最前调用)。
+   *
+   * 当前唯一臂=VISIONOS(GAPIS base,visionOS UA;IOS 臂已删——社区实锤 GVS ~1MB 配额结构性死刑)——为
+   * 匿名 POST /player 给全阶梯**已签名**直链(免 PO token/WebView/n 解密;RAK 实测普通+attestation
+   * 视频 16/18/27/40 条全直链、4K 实拉 206,见 docs/youtube-anonymous-client-probe.md §3/§7.3)。
+   * 两臂互为冗余:社区 2026-08 已删 IOS client(判要 poToken),窗口可能说关就关,visionOS 顶上。
+   * payload 用探测同款最小形态(videoId/contentCheckOk/racyCheckOk,无 playbackContext/无 poToken),
+   * OkHttp 直连(两臂均不走 WebView 分支)。
+   *
+   * 解析与选档全复用 classic 管线([parseFormat]/[pickVideo]/[pickAudio]/[buildInfo]),但 url **原样
+   * 直通**——不走 [resolveStreamUrl]:其 n-decrypt 已被 plasma WASM 废掉,而 googlevideo url 必含
+   * `n=`,进解密只会把实测可用的签名 url 弄坏(Python 直拉成功证明原样可用)。
+   *
+   * @param armLabel 日志臂名(IOS/VISIONOS)。
+   * @param useGapis true=GAPIS base(visionOS),false=www base(IOS)。
+   * @param youtubeStartQuality 起播画质(P11-173 口径:startHeight 上限内取最高,双自动取最低档)。
+   * @return 合成 MPD 的 DASH PlaybackInfo;不可播/网络异常/无直链候选/缺 range → null(调用方换下一臂)。
+   */
+  private suspend fun buildPlaybackInfoFromDirect(
+    videoId: String,
+    armLabel: String,
+    client: InnerTubeClient.Client,
+    useGapis: Boolean,
+    codecCapability: CodecCapability,
+    codecPreference: YoutubeCodecPreference,
+    request: PlaybackRequest,
+    youtubeDefaultQuality: YoutubeDefaultQuality,
+    youtubeStartQuality: YoutubeStartQuality,
+    /** P11-342:全阶梯入 MPD(带宽自适应升降)——visionOS 直链档 true(19:43「一直在480」后启用)。 */
+    fullLadder: Boolean = false,
+  ): PlaybackInfo? {
+    val payload = buildJsonObject {
+      put("videoId", videoId)
+      put("contentCheckOk", true)
+      put("racyCheckOk", true)
+    }
+    val startedAt = System.currentTimeMillis()
+    val player = runCatchingCancellable {
+      innerTubeClient.postJson("/player", payload, client = client, useGapis = useGapis)
+    }.getOrElse {
+      Log.w(
+        Tag,
+        "$armLabel direct /player failed after ${System.currentTimeMillis() - startedAt}ms: " +
+          "${it::class.simpleName}: ${it.message}",
+      )
+      return null
+    }
+    if (!player.isPlayable()) {
+      Log.w(
+        Tag,
+        "$armLabel direct unplayable: status=${player.obj("playabilityStatus")?.stringOrNull("status")} " +
+          "reason=${player.playabilityReason()}",
+      )
+      return null
+    }
+    val streamingData = player.obj("streamingData")
+    val rawAdaptive = streamingData?.array("adaptiveFormats") ?: emptyList()
+    val adaptive = rawAdaptive.mapNotNull { it as? JsonObject }.mapNotNull(::parseFormat)
+    val durationMs = (player.obj("videoDetails")?.stringOrNull("lengthSeconds")?.toLongOrNull() ?: 0L) * 1000L
+    // 直链守卫:IOS 正常全带 url;带 cipher(需解密)的不收——本臂的存在意义就是绕开解密链。
+    val videoCandidates = adaptive.filter { it.kind == Kind.Video && !it.combined && it.url.isNotBlank() }
+    val audioCandidates = adaptive.filter { it.kind == Kind.Audio && it.url.isNotBlank() }
+    val decodableVideos = videoCandidates.filter { codecKeySupported(it.codecKey, codecCapability) }
+    Log.i(
+      Tag,
+      "$armLabel direct diag: rawAdaptive=${rawAdaptive.size} parsed=${adaptive.size} " +
+        "videoUrl=${videoCandidates.size} audioUrl=${audioCandidates.size} decodable=${decodableVideos.size} " +
+        "costMs=${System.currentTimeMillis() - startedAt}",
+    )
+    videoCandidates.take(3).forEach { v ->
+      Log.i(
+        Tag,
+        "$armLabel direct diag: v itag=${v.itag} ${v.height}p ${v.codecKey} url=${v.url.length}B " +
+          "init=${v.initRange} index=${v.indexRange}",
+      )
+    }
+    // 起播选档 = **P11-173 同口径**(逐字对齐 [buildSabrPlaybackInfo] 的 defaultItag):
+    //   手动选中(preferredQualityId 命中 itag) > 起播画质 startHeight 上限内取最高(全超取最低保可播)
+    //   > 默认画质上限 maxHeight 同语义 > 双自动取**最低档**起播。
+    // 不走 [pickVideo]:classic 该函数在 Auto(maxHeight=null) 时 maxWith 取**最高档**——直链两档
+    // 真机恒 2160 起播(P11-342 17:03 反馈),正是 P11-173 在 SABR 侧修掉的旧口径「Auto→最高」。
+    val startHeight = youtubeStartQuality.startHeight
+    val maxHeight = youtubeDefaultQuality.maxHeight
+    val video = (request.preferredQualityId?.let { pid ->
+      decodableVideos.firstOrNull { it.itag == pid }
+    } ?: startHeight?.let { cap ->
+      decodableVideos.filter { it.height <= cap }.maxByOrNull { it.height }
+        ?: decodableVideos.minByOrNull { it.height }
+    } ?: maxHeight?.let { cap ->
+      decodableVideos.filter { it.height <= cap }.maxByOrNull { it.height }
+        ?: decodableVideos.minByOrNull { it.height }
+    } ?: decodableVideos.minByOrNull { it.height })
+      .also {
+        if (it != null) {
+          Log.i(Tag, "$armLabel direct 起播选档: ${it.height}p itag=${it.itag} (start=${youtubeStartQuality.label}/${startHeight ?: "auto"} max=${youtubeDefaultQuality}/${maxHeight ?: "auto"})")
+        }
+      }
+      ?: run { Log.w(Tag, "$armLabel direct: 无候选视频档(video=${videoCandidates.size} decodable=${decodableVideos.size})"); return null }
+    val audio = pickAudio(audioCandidates, request.preferredAudioTrackId)
+      ?: run { Log.w(Tag, "$armLabel direct: 无候选音轨(audio=${audioCandidates.size})"); return null }
+    // init/index range 缺失 → toSegmentBase()=null → 分离轨走 progressive 分支必解析失败,直接判死落链。
+    if (video.toSegmentBase() == null || audio.toSegmentBase() == null) {
+      Log.w(Tag, "$armLabel direct: 直链缺 init/index range(video=${video.initRange}/${video.indexRange} audio=${audio.initRange}/${audio.indexRange})→ null")
+      return null
+    }
+    // 清晰度菜单按**分辨率**去重——对齐 P11-129(SABR 分支既有修法,[buildSabrPlaybackInfo] 同款)
+    // 与 alpha.9X(NewPipe DASH):IOS 阶梯同 height 多 codec 变体(1080p=137/248/399),
+    // 按 itag 去重的 [buildQualityList] 会把同档重复列出(真机 14:20 UVqLyLizppk qualities=18)。
+    // 代表轨挑法与 P11-129 逐字同源:选中档置顶(保 selectedQuality 在列表内、切档链闭合) →
+    // codec 偏好([codecRank] 小者优) → 码率高者;标签纯 "${height}p"——
+    // 「同分辨率用哪个 codec」交给「YouTube 解码器」设置与 [pickVideo]。
+    val iosQualities = decodableVideos
+      .groupBy { it.height }
+      .toList()
+      .sortedByDescending { it.first }
+      .map { (h, sameHeight) ->
+        val rep = sameHeight.minWithOrNull(
+          compareBy<ParsedFormat>(
+            { if (it.itag == video.itag) -1 else codecRank(it.codecKey, codecPreference) },
+            { -it.bitrate },
+          ),
+        ) ?: sameHeight.first()
+        PlaybackQuality(id = rep.itag, description = "${h}p")
+      }
+    if (fullLadder) {
+      Log.i(
+        Tag,
+        "$armLabel direct 全阶梯入MPD(Phase 0 ABR诊断): ${decodableVideos.size}轨 " +
+          "heights=${decodableVideos.map { it.height }.distinct().sorted()} 起播意图=${video.height}p itag=${video.itag}",
+      )
+    }
+    return buildInfo(
+      request = request,
+      videoId = videoId,
+      durationMs = durationMs,
+      videoFmt = video,
+      audioFmt = audio,
+      videoUrl = video.url, // 已签名直链原样直通,不进 resolveStreamUrl/n-decrypt
+      audioUrl = audio.url,
+      allQualities = iosQualities,
+      allAudioTracks = audioCandidates,
+      // P11-342 手动切档修复(用户「现在IOS手动切档无效」):自动档全阶梯让 ABR 自由爬;
+      // **手动轮收窄到选中分辨率组**——对齐 NewPipe DASH 手动语义(同 height 变体)与 SABR
+      // 手动锁死语义。此前手动轮也全阶梯入 MPD,首帧 lock 一 release,ABR 按偏低的带宽估计
+      // 立刻把档拉回去 = 切了等于没切。收窄后高度锁死跌不出,组内仍按解码器偏好选 codec。
+      ladderFormats = if (fullLadder) {
+        if (request.preferredQualityId != null) {
+          decodableVideos.filter { it.height == video.height }
+        } else {
+          decodableVideos
+        }
+      } else emptyList(),
+    ).copy(
+      // buildInfo 的 selectedQuality.description 用服务端 qualityLabel(可能 "1080p60"),
+      // 统一成与列表一致的 "${height}p"(id 不变,仍=选中 itag)。
+      selectedQuality = iosQualities.firstOrNull { it.id == video.itag }
+        ?: PlaybackQuality(id = video.itag, description = "${video.height}p"),
+    )
   }
 
   /**
@@ -2409,7 +2710,7 @@ class YoutubePlaybackResolver(
       harvestProbes.remove(videoId)
       return null
     }
-    var cap = runCatching { harvester.harvest(videoId, startMs = startMs, timeoutMs = firstBudget) }.getOrNull()
+    var cap = runCatchingCancellable { harvester.harvest(videoId, startMs = startMs, timeoutMs = firstBudget) }.getOrNull()
     if (cap == null) {
       // P11-118d:首次(冷)harvest 要把 WebView 从零建起来 + 加载真实首页建立上下文,常常吃不进
       // 窗口(r1956 真机:第一次 `NO CAPTURE after 40009ms`,而紧接着的重试只花 1932ms)。这里就地补一次
@@ -2423,7 +2724,7 @@ class YoutubePlaybackResolver(
       } else if (retryBudget < MinHarvestAttemptMs) {
         Log.w(Tag, "P11-118 harvest: 重试预算只够 ${retryBudget}ms(< ${MinHarvestAttemptMs}ms)→ 不重试")
       } else {
-        cap = runCatching { harvester.harvest(videoId, startMs = startMs, timeoutMs = retryBudget) }.getOrNull()
+        cap = runCatchingCancellable { harvester.harvest(videoId, startMs = startMs, timeoutMs = retryBudget) }.getOrNull()
       }
     }
     val ms = System.currentTimeMillis() - t0
@@ -2750,7 +3051,7 @@ class YoutubePlaybackResolver(
         "cookie=${innerTubeClient.currentSessionCookies().length}B " +
         "ua=${InnerTubeClient.Client.WEB.userAgent.take(40)} forceOkHttp=true",
     )
-    val player = runCatching {
+    val player = runCatchingCancellable {
       postPlayer(
         videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp,
         // P11-127:四个 override 全撤(桌面身份下线),/player 用会话默认的移动身份。
@@ -3531,4 +3832,29 @@ class YoutubePlaybackResolver(
       origin = "https://www.youtube.com",
     )
   }
+}
+
+/**
+ * `runCatching` 会连 CancellationException 一起吞掉。解析链随 composition 被取消后,必须立即停下;
+ * 否则已取消的协程会继续走 fallback(2026-12-14 真机:WebView 取流被取消后仍打印 fallback 并继续
+ * 整条兜底链,取消被"覆盖"成一次普通失败)。
+ */
+private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> =
+  try {
+    Result.success(block())
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Throwable) {
+    Result.failure(e)
+  }
+
+/** YouTube 匿名播放是否被 bot 闸拒(LOGIN_REQUIRED / "Sign in to confirm you're not a bot")。 */
+private fun isBotBlockedReason(reason: String?): Boolean {
+  if (reason.isNullOrBlank()) return false
+  val r = reason.lowercase()
+  // 注意不要用 "sign in to confirm"——年龄限制的 reason 是 "Sign in to confirm your age",
+  // 会被误判成 bot 拦截。
+  return r.contains("login_required") ||
+    r.contains("not a bot") ||
+    r.contains("blocked anonymous")
 }
