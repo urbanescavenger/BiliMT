@@ -362,6 +362,24 @@ class AppContainer(context: Context) {
   }
 
   /**
+   * 每次 app 重启刷新 TVBox 站点配置与 IPTV 频道列表(远端推荐清单/m3u 会变):
+   * - TVBox 强制重拉 config(忽略 5min TTL),刷新后首搜即用最新站点;
+   * - IPTV 强制重拉 m3u 更新进程内缓存,后续直播页/播放器/判活扫描共用这份最新列表。
+   * fire-and-forget,失败静默(IPTV 保留同源旧缓存;未配置直接跳过)。
+   */
+  fun refreshTvboxAndIptvOnStartup() {
+    applicationScope.launch {
+      runCatching { tvboxRepository.refreshNow() }
+        .onFailure { error -> Log.w(LogTag, "tvbox startup refresh failed: ${error.message}") }
+    }
+    applicationScope.launch {
+      runCatching { iptvRepository.refresh() }
+        .onSuccess { count -> Log.i(LogTag, "iptv startup refresh ok: channels=$count") }
+        .onFailure { error -> Log.w(LogTag, "iptv startup refresh failed: ${error.message}") }
+    }
+  }
+
+  /**
    * 启动后台 IPTV 源判活扫描(见 docs/iptv-feasibility.md 三期):延迟 15s 避开冷启动
    * 图片/接口流量高峰,然后对多源频道廉价 m3u8 探活(约 50 MB/千频道,KB 级 GET),
    * 结果写 [iptvSourceProbeStore] 供 TV 列表/播放器活源前置复用。fire-and-forget:

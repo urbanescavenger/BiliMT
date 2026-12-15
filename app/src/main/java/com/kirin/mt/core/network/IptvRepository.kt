@@ -1,10 +1,13 @@
 package com.kirin.mt.core.network
 
 import android.util.Log
+import com.kirin.mt.core.settings.AppSettings
 import com.kirin.mt.core.settings.AppSettingsStore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
@@ -32,16 +35,66 @@ class IptvRepository(
   private val client: OkHttpClient,
   private val appSettingsStore: AppSettingsStore,
 ) {
-  suspend fun getChannels(): List<IptvChannel> {
+  private val fetchMutex = Mutex()
+  /** 进程内频道缓存(按源地址+账号密码取键);每次重启由 AppContainer 强制刷新一次。 */
+  private var cachedKey: String? = null
+  private var cachedChannels: List<IptvChannel> = emptyList()
+
+  private fun sourceKey(url: String, username: String, password: String): String =
+    "$url|$username|$password"
+
+  /**
+   * 取 IPTV 频道列表。默认命中进程内缓存(启动时已刷新);[forceRefresh]=true 强制重拉远端
+   * (设置保存/用户手动刷新列表/启动刷新),失败时保留同源旧缓存不清空列表。
+   */
+  suspend fun getChannels(forceRefresh: Boolean = false): List<IptvChannel> {
     val settings = appSettingsStore.settings.first()
     val url = settings.iptvSourceUrl
     if (url.isBlank()) {
       Log.w(LogTag, "getChannels: url blank -> empty")
       return emptyList()
     }
+    val key = sourceKey(url, settings.iptvSourceUsername, settings.iptvSourcePassword)
+    if (!forceRefresh) {
+      val cached = synchronized(this) { if (cachedKey == key) cachedChannels else null }
+      if (cached != null) return cached
+    }
+    return fetchMutex.withLock {
+      if (!forceRefresh) {
+        val cached = synchronized(this) { if (cachedKey == key) cachedChannels else null }
+        if (cached != null) return@withLock cached
+      }
+      val body = fetchM3uBody(url, settings)
+      if (body == null) {
+        val stale = synchronized(this) {
+          if (cachedKey == key && cachedChannels.isNotEmpty()) cachedChannels else null
+        }
+        if (stale != null) {
+          Log.w(LogTag, "getChannels: refresh failed, keep cached channels=${stale.size}")
+          return@withLock stale
+        }
+        return@withLock emptyList()
+      }
+      val channels = parseM3u(body)
+      synchronized(this) {
+        cachedKey = key
+        cachedChannels = channels
+      }
+      Log.i(
+        LogTag,
+        "getChannels: url=$url body=${body.length} channels=${channels.size} forceRefresh=$forceRefresh",
+      )
+      channels
+    }
+  }
+
+  /** 启动/手动刷新:强制重拉远端 m3u 并更新缓存,返回最新频道数(失败返回旧缓存数或 0)。 */
+  suspend fun refresh(): Int = getChannels(forceRefresh = true).size
+
+  private suspend fun fetchM3uBody(url: String, settings: AppSettings): String? =
     // 阻塞 OkHttp 调用必须切 IO 线程,否则主线程协程(LaunchedEffect/rememberCoroutineScope)
     // 直接 execute() 会抛 NetworkOnMainThreadException。
-    val body = withContext(Dispatchers.IO) {
+    withContext(Dispatchers.IO) {
       try {
         val requestBuilder = Request.Builder()
           .url(url)
@@ -65,11 +118,7 @@ class IptvRepository(
         Log.w(LogTag, "getChannels: url=$url failed: ${error.javaClass.simpleName}: ${error.message}")
         null
       }
-    } ?: return emptyList()
-    val channels = parseM3u(body)
-    Log.i(LogTag, "getChannels: url=$url body=${body.length} channels=${channels.size}")
-    return channels
-  }
+    }
 
   /**
    * 校验 IPTV 源连通性(设置保存时调用)。
