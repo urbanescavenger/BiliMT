@@ -58,6 +58,26 @@ class DownloadManager(
   /** 暂停/取消标志(内存级,供引擎 shouldPause 快速判断)。 */
   private val pauseFlags = ConcurrentHashMap<Long, AtomicBoolean>()
 
+  /**
+   * 入队互斥保留集(source:videoId)。`existsActive` 检查发生在网络解析之前,解析耗时数秒
+   * (YouTube PoToken/NewPipe 更久),期间连点「开始下载」会两次都通过检查各插一条任务并发下载。
+   * 解析前先用内存保留占位,结束时 finally 释放。
+   */
+  // 用 Collections.newSetFromMap 而不是 ConcurrentHashMap.newKeySet():后者是 Java 8 API(Android 24+),
+  // minSdk 23 上会 NoSuchMethodError。
+  private val enqueueInFlight: MutableSet<String> =
+    java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+  /** 日志用脱敏 URL(仅 host + 末段路径,避免把签名/token 写进日志)。 */
+  private fun safeHost(url: String): String {
+    return runCatching { java.net.URI(url).host }.getOrNull() ?: "<invalid-url>"
+  }
+
+  private fun describePart(p: ResolvedPart?): String {
+    if (p == null) return "none"
+    return "${p.mimeType}/${p.codecs} host=${safeHost(p.url)} init=${p.initRange ?: "-"} off=${p.mediaStartOffset}"
+  }
+
   suspend fun enqueue(request: PlaybackRequest, choice: DownloadQualityChoice): Result<Long> {
     // 网络解析(NewPipe getInfo / B站 playurl)必须离开主线程:MobilePlayer 的 enqueue 调用方跑在
     // Main,而 NewPipe 的 StreamInfo.getInfo 内部同步走 PoTokenProvider(WebView),设计要求在
@@ -68,42 +88,73 @@ class DownloadManager(
   }
 
   private suspend fun enqueueOnIo(request: PlaybackRequest, choice: DownloadQualityChoice): Result<Long> {
-    if (dao.existsActive(request.bvid, choice.source.key)) {
-      return Result.failure(IllegalStateException("该视频已在下载队列中"))
+    val guardKey = "${choice.source.key}:${request.bvid}"
+    if (!enqueueInFlight.add(guardKey)) {
+      Log.i(logTag, "enqueue rejected(in-flight) source=${choice.source.key} videoId=${request.bvid}")
+      return Result.failure(IllegalStateException("该视频正在解析下载任务"))
     }
-    val resolved = urlResolver.resolve(request, choice).getOrElse { return Result.failure(it) }
-    if (!resolved.hasMedia) return Result.failure(IllegalStateException("无可下载的媒体流"))
+    try {
+      if (dao.existsActive(request.bvid, choice.source.key)) {
+        Log.i(logTag, "enqueue rejected(active) source=${choice.source.key} videoId=${request.bvid}")
+        return Result.failure(IllegalStateException("该视频已在下载队列中"))
+      }
+      Log.i(
+        logTag,
+        "enqueue start source=${choice.source.key} videoId=${request.bvid} cid=${request.cid} " +
+          "title=${request.title} quality=${choice.biliQualityLabel}/${choice.youTubeMaxHeight}",
+      )
+      val resolved = urlResolver.resolve(request, choice).getOrElse {
+        Log.w(logTag, "enqueue resolve failed videoId=${request.bvid}: ${it.message}")
+        return Result.failure(it)
+      }
+      if (!resolved.hasMedia) {
+        Log.w(logTag, "enqueue failed: no media videoId=${request.bvid} resolvedId=${resolved.videoId}")
+        return Result.failure(IllegalStateException("无可下载的媒体流"))
+      }
+      // 解析耗时较长,期间可能已有同一视频的其它任务落库,再查一次。
+      if (dao.existsActive(resolved.videoId, choice.source.key)) {
+        Log.i(logTag, "enqueue rejected(active after resolve) source=${choice.source.key} videoId=${resolved.videoId}")
+        return Result.failure(IllegalStateException("该视频已在下载队列中"))
+      }
 
-    val id = dao.insertDownload(
-      DownloadEntity(
-        source = choice.source.key,
-        videoId = resolved.videoId,
-        cid = resolved.cid,
-        title = resolved.title,
-        coverUrl = resolved.coverUrl,
-        status = DownloadStatus.QUEUED.key,
-        durationMs = resolved.durationMs,
-        qualityLabel = resolved.qualityLabel,
-        videoMimeType = (resolved.video ?: resolved.muxed)?.mimeType ?: "",
-        videoCodecs = (resolved.video ?: resolved.muxed)?.codecs ?: "",
-        videoWidth = (resolved.video ?: resolved.muxed)?.width ?: 0,
-        videoHeight = (resolved.video ?: resolved.muxed)?.height ?: 0,
-        audioMimeType = resolved.audio?.mimeType ?: "",
-        audioCodecs = resolved.audio?.codecs ?: "",
-        headersJson = json.encodeToString(resolved.headers),
-        createdAtMs = System.currentTimeMillis(),
-      ),
-    )
-    if (resolved.muxed != null) {
-      insertPart(id, PartKind.MUXED, resolved.muxed, storage.videoFile(id))
-    } else {
-      resolved.video?.let { insertPart(id, PartKind.VIDEO, it, storage.videoFile(id)) }
-      resolved.audio?.let { insertPart(id, PartKind.AUDIO, it, storage.audioFile(id)) }
+      val id = dao.insertDownload(
+        DownloadEntity(
+          source = choice.source.key,
+          videoId = resolved.videoId,
+          cid = resolved.cid,
+          title = resolved.title,
+          coverUrl = resolved.coverUrl,
+          status = DownloadStatus.QUEUED.key,
+          durationMs = resolved.durationMs,
+          qualityLabel = resolved.qualityLabel,
+          videoMimeType = (resolved.video ?: resolved.muxed)?.mimeType ?: "",
+          videoCodecs = (resolved.video ?: resolved.muxed)?.codecs ?: "",
+          videoWidth = (resolved.video ?: resolved.muxed)?.width ?: 0,
+          videoHeight = (resolved.video ?: resolved.muxed)?.height ?: 0,
+          audioMimeType = resolved.audio?.mimeType ?: "",
+          audioCodecs = resolved.audio?.codecs ?: "",
+          headersJson = json.encodeToString(resolved.headers),
+          createdAtMs = System.currentTimeMillis(),
+        ),
+      )
+      if (resolved.muxed != null) {
+        insertPart(id, PartKind.MUXED, resolved.muxed, storage.videoFile(id))
+      } else {
+        resolved.video?.let { insertPart(id, PartKind.VIDEO, it, storage.videoFile(id)) }
+        resolved.audio?.let { insertPart(id, PartKind.AUDIO, it, storage.audioFile(id)) }
+      }
+      Log.i(
+        logTag,
+        "enqueue ok id=$id videoId=${resolved.videoId} cid=${resolved.cid} quality=${resolved.qualityLabel} " +
+          "video=[${describePart(resolved.video)}] audio=[${describePart(resolved.audio)}] muxed=[${describePart(resolved.muxed)}]",
+      )
+      // 封面后台下载(不阻塞入队)。
+      scope.launch { downloadThumb(id, resolved.coverUrl) }
+      startService(DownloadService.ACTION_ENQUEUE, id)
+      return Result.success(id)
+    } finally {
+      enqueueInFlight.remove(guardKey)
     }
-    // 封面后台下载(不阻塞入队)。
-    scope.launch { downloadThumb(id, resolved.coverUrl) }
-    startService(DownloadService.ACTION_ENQUEUE, id)
-    return Result.success(id)
   }
 
   private suspend fun insertPart(downloadId: Long, kind: PartKind, part: ResolvedPart, file: File) {
@@ -215,6 +266,11 @@ class DownloadManager(
         val s = DownloadStatus.fromKey(item.status)
         s == DownloadStatus.QUEUED || s == DownloadStatus.RUNNING
       }
+    Log.i(
+      logTag,
+      "queue pass active=${active.joinToString { it.download.id.toString() }} " +
+        "parts=${parts.joinToString { "${it.downloadId}/${it.id}:${it.kind}" }}",
+    )
     if (parts.isNotEmpty()) {
       val semaphore = Semaphore(MAX_CONCURRENT)
       val jobs = parts.map { part ->
@@ -241,30 +297,38 @@ class DownloadManager(
    * - 其余(部分 QUEUED/PAUSED)→ 保持 RUNNING(待续传)。
    */
   private suspend fun finalizeGroup(group: DownloadWithItems) {
-    val media = group.items.filter { it.kind != PartKind.THUMB.key }
+    // 必须重读最新分件状态:runQueue 传入的 group 是下载开始前的快照,下载后分件已 COMPLETED,
+    // 用旧快照会把已完成的组误判成「仍有待续传」父行留在 RUNNING,害服务多跑一轮。
+    val fresh = dao.getById(group.download.id) ?: return
+    val media = fresh.items.filter { it.kind != PartKind.THUMB.key }
     if (media.isEmpty()) return
     val statuses = media.map { DownloadStatus.fromKey(it.status) }
+    Log.i(
+      logTag,
+      "finalize group id=${fresh.download.id} videoId=${fresh.download.videoId} " +
+        "items=${media.joinToString { "${it.kind}:${it.status}" }}",
+    )
     when {
       statuses.all { it == DownloadStatus.COMPLETED } -> {
-        dao.updateStatus(group.download.id, DownloadStatus.COMPLETED.key)
-        pauseFlags.remove(group.download.id)
+        dao.updateStatus(fresh.download.id, DownloadStatus.COMPLETED.key)
+        pauseFlags.remove(fresh.download.id)
         // 下载完成自动存档进「下载」播放列表,方便离线统一回看。
         // addVideo 按 bvid(videoId) 去重,重复下载/续传不会重复入列。
-        runCatching { playlistStore.addVideo(DOWNLOAD_PLAYLIST_NAME, group.download.toVideoSummary()) }
+        runCatching { playlistStore.addVideo(DOWNLOAD_PLAYLIST_NAME, fresh.download.toVideoSummary()) }
           .onFailure { Log.w(logTag, "下载完成写入下载播放列表失败: ${it.message}") }
       }
       statuses.all { it == DownloadStatus.CANCELLED } -> {
-        dao.updateStatus(group.download.id, DownloadStatus.CANCELLED.key)
-        pauseFlags.remove(group.download.id)
+        dao.updateStatus(fresh.download.id, DownloadStatus.CANCELLED.key)
+        pauseFlags.remove(fresh.download.id)
       }
       statuses.any { it == DownloadStatus.FAILED } -> {
-        dao.updateStatus(group.download.id, DownloadStatus.FAILED.key)
-        pauseFlags.remove(group.download.id)
+        dao.updateStatus(fresh.download.id, DownloadStatus.FAILED.key)
+        pauseFlags.remove(fresh.download.id)
       }
       else -> {
         // 部分 QUEUED/PAUSED → 保持 RUNNING(待续传)。
-        if (DownloadStatus.fromKey(group.download.status) == DownloadStatus.QUEUED) {
-          dao.updateStatus(group.download.id, DownloadStatus.RUNNING.key)
+        if (DownloadStatus.fromKey(fresh.download.status) == DownloadStatus.QUEUED) {
+          dao.updateStatus(fresh.download.id, DownloadStatus.RUNNING.key)
         }
       }
     }
@@ -281,10 +345,16 @@ class DownloadManager(
     val headers = headersFor(parent?.download)
     val file = File(item.localPath)
 
-    // 首次探测总长(progressive 或未探)。
     var effective = item
+    Log.i(
+      logTag,
+      "download item start id=${item.id} dl=${item.downloadId} kind=${item.kind} " +
+        "host=${safeHost(effective.url)} fileLen=${file.length()} totalSize=${effective.totalSize}",
+    )
+    // 首次探测总长(progressive 或未探)。
     if (effective.totalSize <= 0L) {
       val total = engine.probeLength(effective.url, headers)
+      Log.i(logTag, "probe item id=${item.id} dl=${item.downloadId} total=$total")
       if (total > 0L) {
         dao.updateItemTotalSize(effective.id, total)
         effective = effective.copy(totalSize = total)
@@ -299,6 +369,11 @@ class DownloadManager(
       shouldPause = { paused.get() },
     )
     val currentParent = dao.getById(item.downloadId)?.status
+    Log.i(
+      logTag,
+      "download item end id=${item.id} dl=${item.downloadId} completed=${result.completed} " +
+        "initDone=${result.initDone} error=${result.error} fileLen=${file.length()} parentStatus=$currentParent",
+    )
     when {
       result.completed -> {
         dao.updateItemStatus(item.id, DownloadStatus.COMPLETED.key, initDone = true)

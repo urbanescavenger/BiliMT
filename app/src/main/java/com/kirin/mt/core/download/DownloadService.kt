@@ -31,6 +31,10 @@ class DownloadService : Service() {
   private var currentTitle: String = ""
   private var currentFraction: Float = 0f
   private var lastNotifyAt = 0L
+  // 组级进度:按分件记录最新已下/总量,通知进度条用 Σ已下/Σ总量,而不是最后上报分件的 fraction
+  // (视频+音频并发时后者会在两轨之间来回跳、音频先下完会瞬间 100% 再掉回去)。
+  private val livePartBytes = java.util.concurrent.ConcurrentHashMap<Pair<Long, Int>, Long>()
+  private val livePartTotals = java.util.concurrent.ConcurrentHashMap<Pair<Long, Int>, Long>()
 
   private val manager: DownloadManager
     get() = (application as BiliTvApplication).appContainer.downloadManager
@@ -68,6 +72,9 @@ class DownloadService : Service() {
 
   private fun onProgress(p: DownloadProgress) {
     manager.reportProgress(p)
+    val key = p.downloadId to p.partId
+    livePartBytes[key] = p.downloadedBytes
+    if (p.totalBytes > 0L) livePartTotals[key] = p.totalBytes
     // 前台通知 + Room 查询只按限流间隔刷(引擎已聚合,但服务端再兜一层)。若逐事件 Room 查询 +
     // binder notify 会在共享 Dispatchers.IO 上跟实际网络读抢线程,拖慢下载(对齐 LibreTube 低频刷新)。
     val now = SystemClock.elapsedRealtime()
@@ -76,7 +83,23 @@ class DownloadService : Service() {
     scope.launch {
       val group = manager.downloads.first().firstOrNull { it.download.id == p.downloadId }
       currentTitle = group?.download?.title ?: currentTitle
-      currentFraction = p.fraction
+      val media = group?.items?.filter { it.kind != PartKind.THUMB.key }.orEmpty()
+      var total = 0L
+      var done = 0L
+      var known = false
+      for (item in media) {
+        val t = livePartTotals[p.downloadId to item.id] ?: item.totalSize
+        if (t > 0L) {
+          total += t
+          known = true
+        }
+        done += livePartBytes[p.downloadId to item.id] ?: 0L
+      }
+      currentFraction = if (known && total > 0L) {
+        (done.toFloat() / total).coerceIn(0f, 1f)
+      } else {
+        p.fraction
+      }
       updateNotification()
     }
   }

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kirin.mt.R
 import com.kirin.mt.core.download.DownloadManager
+import com.kirin.mt.core.download.PartKind
 import com.kirin.mt.core.download.DownloadSource
 import com.kirin.mt.core.download.DownloadStatus
 import com.kirin.mt.core.download.DownloadWithItems
@@ -87,8 +88,6 @@ fun MobileDownloadsScreen(
   var showPlaylistPicker by remember { mutableStateOf(false) }
   // 批量删除二次确认弹窗。
   var showDeleteConfirm by remember { mutableStateOf(false) }
-  // 实时字节进度:downloadId → fraction。Download 的 totalDownloadedBytes 是文件长度,服务回吐更及时。
-  var liveProgress by remember { mutableStateOf<Map<Long, Float>>(emptyMap()) }
   // 实时速率按分件记:(downloadId, partId) → bytesPerSecond;组级显示需对这些并发分件求和,
   // 否则同一下载的视频+音频两分件各自报速度,只取最后一个会「速度不对」。
   var liveSpeedParts by remember { mutableStateOf<Map<Pair<Long, Int>, Long>>(emptyMap()) }
@@ -98,8 +97,8 @@ fun MobileDownloadsScreen(
   var livePartTotal by remember { mutableStateOf<Map<Pair<Long, Int>, Long>>(emptyMap()) }
   LaunchedEffect(Unit) {
     downloadManager.progress.collect { p ->
-      liveProgress = liveProgress + (p.downloadId to p.fraction)
-      if (p.bytesPerSecond > 0L) liveSpeedParts = liveSpeedParts + ((p.downloadId to p.partId) to p.bytesPerSecond)
+      // 0 也写入:分件停顿时覆盖掉旧的非零瞬时速度,避免界面一直显示残留虚高速度。
+      liveSpeedParts = liveSpeedParts + ((p.downloadId to p.partId) to p.bytesPerSecond)
       livePartBytes = livePartBytes + ((p.downloadId to p.partId) to p.downloadedBytes)
       if (p.totalBytes > 0L) livePartTotal = livePartTotal + ((p.downloadId to p.partId) to p.totalBytes)
     }
@@ -136,8 +135,23 @@ fun MobileDownloadsScreen(
               totalKnown = true
             }
           }
-          val downloaded = group.items.sumOf { livePartBytes[did to it.id] ?: 0L }
+          // 已下载字节:优先实时 progress;刚重建界面/未收到事件的分件按本地文件现有长度兜底,
+          // 避免重进页面后「剩余」从满量重新开始。
+          val downloaded = group.items.sumOf { item ->
+            livePartBytes[did to item.id] ?: if (item.kind == PartKind.THUMB.key) {
+              0L
+            } else {
+              java.io.File(item.localPath).takeIf { it.exists() }?.length() ?: 0L
+            }
+          }
           val remainingBytes = if (totalKnown) (groupTotal - downloaded).coerceAtLeast(0L) else null
+          // 进度条用组级比例(Σ已下/Σ总量),不再取最后一个上报分件的 fraction——视频+音频并发时
+          // 后者会在两轨进度间来回跳、音频先完成会瞬间 100% 再掉回视频进度。
+          val groupFraction = if (totalKnown && groupTotal > 0L) {
+            (downloaded.toFloat() / groupTotal).coerceIn(0f, 1f)
+          } else {
+            null
+          }
           // 组级总速度 = 还在下载(未下完)的并发分件瞬时速度之和。
           // 已完成分件不再 emit,但其瞬时速度残留在 liveSpeedParts——必须排除,
           // 否则视频已下完(残留 7M)+ 音频慢速(65k)会错误显示 7M。
@@ -152,7 +166,7 @@ fun MobileDownloadsScreen(
             .sumOf { it.value }
           DownloadCard(
             group = group,
-            liveFraction = liveProgress[group.download.id],
+            liveFraction = groupFraction,
             liveSpeedBps = totalSpeed.takeIf { it > 0L },
             remainingBytes = remainingBytes,
             batchMode = batchMode,
