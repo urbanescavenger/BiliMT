@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1-alpha.2](#v401-alpha2)
 - [v4.0.1-alpha.1](#v401-alpha1)
 - [v4.0.0](#v400)
 - [v4.0.0-alpha.13](#v400-alpha13)
@@ -440,6 +441,27 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.1-alpha.2
+
+**WebDAV 备份优化：强制直连绕过系统代理 + 日志 gzip 压缩（P11-363 ~ P11-364）**
+
+### WebDAV 强制直连，不再跟随系统代理（P11-363）
+
+- **问题**：WebDAV 使用共享的 `downloadHttpClient`，OkHttp 默认跟随 Android 系统代理；
+  盒子开代理时日志上传也走代理，2~8MB 日志上传要 24~32s（约 100~280KB/s），直连只需 1~3s。
+  实测 158 xray-ui 的 direct 出口本身不慢（本机 loopback 2.34MB/s），慢在代理链路传输。
+- **修复**：`WebDavRepository` 构造时由传入 client `newBuilder().proxy(Proxy.NO_PROXY)`
+  派生 WebDAV 专用 client（共享连接池），`ping/put/get/mkcol` 及其阶梯重试全部直连；
+  不影响更新下载 / IPTV / 视频下载的代理行为，`HealthyDns` 容错恢复生效。
+
+### 日志上传前 gzip 压缩（P11-364）
+
+- 实时日志/手动/崩溃日志均为文本，实测 gzip 压缩比 **7.4~25.5 倍**；
+  `uploadLogFile` 现在 IO 线程压缩后再 PUT，上传名为 `logs_live_<时间戳>.log.gz` /
+  `<原名>.gz`，进度与速度按压缩后的实际字节显示。
+- 全量备份仍在全部上传成功后清空本地日志（行为不变）；单文件「备份」按钮仍只上传不删本地。
+- 拉取端下载 `.log.gz` 后需 `gzip -d` 解压后再分析。
 
 ## v4.0.1-alpha.1
 

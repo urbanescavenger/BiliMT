@@ -105,6 +105,15 @@ IP 字面量端点,避免在 DNS 已不可信时再去做主机名自举)补查 
 验收:系统代理开启时备份实时日志,`put ... code=201 ok=true` 耗时回到直传量级,且日志出现
 `HealthyDns` 对 WebDAV 域名的 lookup 记录(证明没走代理)。
 
+### 补充:日志上传前 gzip 压缩(P11-364)
+
+应用内实时日志/手动/崩溃日志都是文本,真机日志实测 gzip 压缩比 **7.4~25.5 倍**
+(`logs_live_20261215_210638.log` 4.64MB→182KB、`logs_live_20261215_212728.log` 3.34MB→449KB)。
+`WebDavBackupService.uploadLogFile` 现先在 IO 线程 `GZIPOutputStream` 压缩再 PUT,上传名为
+`logs_live_<时间戳>.log.gz` / `<原名>.gz`,进度与速度按压缩后的实际字节报。全量备份仍在**全部
+上传成功后**才清空本地日志(与之前一致);单文件「备份」按钮仍只上传不删本地。WebDAV 只存字节,
+拉取端下载 `.log.gz` 后需 `gzip -d` 解压再分析。
+
 ### 未做(留待有实测需求再开)
 
 - **分块/可续传**:dufs 的 `PATCH + X-Update-Range`、copyparty 的分块上传客户端侧都还没接;当前靠
