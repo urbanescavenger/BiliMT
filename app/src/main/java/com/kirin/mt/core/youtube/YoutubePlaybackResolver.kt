@@ -2329,12 +2329,15 @@ class YoutubePlaybackResolver(
   }
 
   /**
-   * 下载专用解析:用 NewPipe [StreamInfo.getInfo] 取**已解密直链**(非 SABR `sabr://`),供离线下载。
+   * 下载专用解析:优先复用播放的 VISIONOS 直链 `/player`(与 [resolve] 直链臂同源:GAPIS + 当前进程
+   * visitor/cookie),拿 adaptiveFormats 的 url + init/index range;失败再落 NewPipe [StreamInfo.getInfo]
+   * (已解密直链,非 SABR `sabr://`)。
    *
-   * 播放 [resolve] 优先 SABR,产出的轨是 `sabr://` 协议不可直接下载字节;这里独立走 NewPipe 直链路径
-   * (content 已 n/s 解密,同 [buildDashFallbackFromNewPipe])。
+   * 为什么改直链优先:2026-12-15 真机日志 `logs_live_20261215_162357/162447/162657.log` 同一视频
+   * `xYBhsUnqQJo` 播放走 VISIONOS direct 成功,下载走 NewPipe `getInfo` 却因 YouTube bot 闸返回
+   * `LOGIN_REQUIRED`(NewPipe 内部打 `youtubei.googleapis.com` 且不带播放侧会话上下文)→「能播不能下」。
    *
-   * @param preferMuxed true=音视频一体 progressive 单文件(≤720p itag 18/22);false=video-only + audio 分文件。
+   * @param preferMuxed true=优先音视频一体 progressive 单文件(≤720p);无 progressive 退为 video-only + audio 分文件。
    * @param maxHeight 视频最大高度(null=最高)。video-only 高清常见 VP9/AV1,设备需支持硬解。
    */
   suspend fun resolveForDownload(
@@ -2344,7 +2347,14 @@ class YoutubePlaybackResolver(
     audioOnly: Boolean = false,
   ): ResolvedDownload? {
     val videoId = request.bvid
-    val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
+    val direct = runCatchingCancellable {
+      resolveDownloadFromVisionOsDirect(request, preferMuxed, maxHeight, audioOnly)
+    }.onFailure {
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 异常: ${it::class.simpleName}: ${it.message}", it)
+    }.getOrNull()
+    if (direct != null) return direct
+    Log.w(Tag, "resolveForDownload: VISIONOS direct 未产出 → 落 NewPipe getInfo 兜底")
+    val info = runCatchingCancellable { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         // 只打 message 会漏(某些异常 message 为 null,曾被误报成「无直链」)——带上异常类 + 首个堆栈帧。
         Log.w(Tag, "resolveForDownload: NewPipe getInfo failed: ${it.javaClass.simpleName}: ${it.message}", it)
@@ -2470,6 +2480,149 @@ class YoutubePlaybackResolver(
       headers = headers,
     )
   }
+
+  /**
+   * 用播放同款 VISIONOS 直链 `/player`(GAPIS)构造下载解析结果。
+   *
+   * 与 [buildPlaybackInfoFromDirect] 共用同一入口 [innerTubeClient].postJson + VISIONOS/GAPIS,拿到
+   * 当前进程 visitor/cookie 绑定的签名直链,绕开 NewPipe 独立请求被 YouTube bot 闸拦截的问题。
+   * 只收带 url(非 cipher)且具备 init/index range 的 adaptive 轨;progressive 合并流从 `formats` 里挑。
+   */
+  private suspend fun resolveDownloadFromVisionOsDirect(
+    request: PlaybackRequest,
+    preferMuxed: Boolean,
+    maxHeight: Int?,
+    audioOnly: Boolean,
+  ): ResolvedDownload? {
+    val videoId = request.bvid
+    val payload = buildJsonObject {
+      put("videoId", videoId)
+      put("contentCheckOk", true)
+      put("racyCheckOk", true)
+    }
+    val startedAt = System.currentTimeMillis()
+    val player = try {
+      innerTubeClient.postJson("/player", payload, client = InnerTubeClient.Client.VISION_OS, useGapis = true)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(
+        Tag,
+        "resolveForDownload: VISIONOS direct /player failed after ${System.currentTimeMillis() - startedAt}ms: " +
+          "${e::class.simpleName}: ${e.message}",
+      )
+      return null
+    }
+    if (!player.isPlayable()) {
+      Log.w(
+        Tag,
+        "resolveForDownload: VISIONOS direct unplayable: status=${player.obj("playabilityStatus")?.stringOrNull("status")} " +
+          "reason=${player.playabilityReason()}",
+      )
+      return null
+    }
+    val streamingData = player.obj("streamingData")
+    val adaptive = streamingData?.array("adaptiveFormats").orEmpty()
+      .mapNotNull { it as? JsonObject }
+      .mapNotNull(::parseFormat)
+    val durationMs = (player.obj("videoDetails")?.stringOrNull("lengthSeconds")?.toLongOrNull() ?: 0L) * 1000L
+    val headers = YoutubePlaybackHeaders.asMap()
+    val audio = pickAudio(
+      adaptive.filter { it.kind == Kind.Audio && it.url.isNotBlank() && it.toSegmentBase() != null },
+      request.preferredAudioTrackId,
+    )
+    if (audio == null) {
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 无可用音轨(audio=${adaptive.count { it.kind == Kind.Audio }})")
+      return null
+    }
+    if (audioOnly) {
+      Log.i(
+        Tag,
+        "resolveForDownload: VISIONOS direct ok videoId=$videoId audioOnly itag=${audio.itag} codec=${audio.codecs}",
+      )
+      return ResolvedDownload(
+        videoId = videoId,
+        cid = 0L,
+        title = request.title,
+        coverUrl = request.coverUrl,
+        durationMs = durationMs,
+        qualityLabel = "音频",
+        video = null,
+        audio = audio.toDownloadPart(),
+        headers = headers,
+      )
+    }
+    if (preferMuxed) {
+      val muxedCandidates = streamingData?.array("formats").orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .mapNotNull(::parseFormat)
+        .filter { it.kind == Kind.Video && it.combined && it.url.isNotBlank() && it.height > 0 }
+      val cap = maxHeight ?: 720
+      val muxed = muxedCandidates
+        .let { list -> list.filter { it.height <= cap }.maxByOrNull { it.height } ?: list.maxByOrNull { it.height } }
+      if (muxed != null) {
+        Log.i(
+          Tag,
+          "resolveForDownload: VISIONOS direct ok(muxed) videoId=$videoId ${muxed.height}p itag=${muxed.itag} codec=${muxed.codecs}",
+        )
+        return ResolvedDownload(
+          videoId = videoId,
+          cid = 0L,
+          title = request.title,
+          coverUrl = request.coverUrl,
+          durationMs = durationMs,
+          qualityLabel = "${muxed.height}p",
+          muxed = muxed.toDownloadPart(),
+          headers = headers,
+        )
+      }
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 无 progressive muxed 流,退化为 video-only+audio")
+    }
+    val effectiveMaxHeight = if (preferMuxed) (maxHeight ?: 720) else maxHeight
+    val codecPreference = appSettingsStore?.settings?.first()?.youtubePlaybackCodecPreference
+      ?: YoutubeCodecPreference.Auto
+    val videoComparator = compareBy<ParsedFormat> { it.height }
+      .thenByDescending { codecRank(it.codecKey, codecPreference) }
+      .thenBy { it.bitrate }
+    val rawVideoCandidates = adaptive.filter {
+      it.kind == Kind.Video && !it.combined && it.url.isNotBlank() && it.height > 0 && it.toSegmentBase() != null
+    }
+    val video = rawVideoCandidates
+      .let { list ->
+        list.filter { effectiveMaxHeight == null || it.height <= effectiveMaxHeight }.maxWithOrNull(videoComparator)
+          ?: list.maxWithOrNull(videoComparator)
+      }
+      ?: run {
+        Log.w(Tag, "resolveForDownload: VISIONOS direct 无可用视频轨(video=${rawVideoCandidates.size})")
+        return null
+      }
+    Log.i(
+      Tag,
+      "resolveForDownload: VISIONOS direct ok videoId=$videoId video=${video.height}p itag=${video.itag} " +
+        "codec=${video.codecs} audio=${audio.itag} codec=${audio.codecs} dur=${durationMs}ms",
+    )
+    return ResolvedDownload(
+      videoId = videoId,
+      cid = 0L,
+      title = request.title,
+      coverUrl = request.coverUrl,
+      durationMs = durationMs,
+      qualityLabel = "${video.height}p",
+      video = video.toDownloadPart(),
+      audio = audio.toDownloadPart(),
+      headers = headers,
+    )
+  }
+
+  private fun ParsedFormat.toDownloadPart(): ResolvedPart = ResolvedPart(
+    url = url,
+    mimeType = mimeType,
+    codecs = codecs,
+    width = width,
+    height = height,
+    initRange = initRange.ifBlank { null },
+    mediaStartOffset = indexRange.substringBefore("-").trim().toLongOrNull() ?: 0L,
+  )
 
   /** raw adaptive JSON → SABR [SabrFormatId](itag/lastModified/xtags 来自 raw 字段,height 显式传)。 */
   private fun rawToSabrFormatId(raw: JsonObject, height: Int): SabrFormatId = SabrFormatId(
