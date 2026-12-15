@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: tvbox-aggregate
@@ -46,3 +47,18 @@ jobs:
           else
             echo "no changes"
           fi
+
+      - name: Prune old workflow runs (keep latest 3)
+        # 只清理本工作流（TVBox Aggregate）自己的运行记录，保留最近 3 次（含本次）；
+        # Android CI（debug/release）等其它 workflow 的运行记录一律不动。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/tvbox-aggregate.yml/runs?per_page=100" \
+            --jq '.workflow_runs | sort_by(.created_at) | reverse | .[3:] | .[] | select(.status == "completed") | .id' |
+            while read -r id; do
+              [ -z "$id" ] && continue
+              echo "deleting workflow run $id"
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${id}" || true
+            done
