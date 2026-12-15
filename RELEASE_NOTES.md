@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0](#v400)
 - [v4.0.0-alpha.13](#v400-alpha13)
 - [v4.0.0-alpha.12](#v400-alpha12)
 - [v4.0.0-alpha.11](#v400-alpha11)
@@ -436,6 +437,47 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.0
+
+**稳定版：红果短剧 App 端集成 + YouTube 解析/身份/简介修复 + B站分区恢复 + 离线下载可靠性。**
+本版整合 v4.0.0-alpha.1 ~ alpha.13，逐版本条目见下方 alpha 节。
+
+### 主线一：红果短剧 App 端（alpha.1~4 / alpha.7 / alpha.10）
+
+- 新增 GPL-3.0-only `:hongguo-core`（匿名设备 + v3/v5 签名 + CENC）；搜索合并 App + 网页前两页，
+  免费分集可播超过网页 3 集；播放改 Media3 `HongguoDataSource` 流式边读边解，新增「红果推荐」Tab。
+- 定时弹幕预取、分集评论 App 接口分页 + 网页兜底、设备身份持久化；画质面板填真实档位、
+  相关视频喂红果热榜；本地播放记录融入历史列表（TV/移动按时间混排）。
+- 修复：设备注册失败（DNS 黑洞 + 持久化）；点播 HTTP 200 空响应（移植上游 0.16.12~0.16.30
+  协议/签名/分集目录修复）；分集目录改走 App 接口；应用内更新包改存 `filesDir/updates`。
+
+### 主线二：YouTube 播放与解析（alpha.5/6 / alpha.9 / alpha.11 / alpha.12）
+
+- 直链优先级改 visionOS 直链优先（全阶梯入 MPD、起播锁意图档后 HeightAware 自由爬档），
+  IOS 直链档因需 GVS token 删除；OkHttp DNS 改 IPv4 优先（IPv6 保留兜底）。
+- SABR 切档后取消已作废旧档的后台 drain，降档立即生效；失败路径取消不再被 `runCatching` 吞掉，
+  bot 拦截（`LOGIN_REQUIRED`）首発即失败并映射本地化文案，不再走多余兜底。
+- 每次进程启动清 WebView cookie 重建 visitorData（修长期复用 visitor 被 bot 闸标记的问题）。
+- 简介加载改走 VISIONOS `/player` + NewPipe `StreamInfo` 兜底，与可播源同源。
+
+### 主线三：B站 / TV / 下载 / 备份
+
+- B站首页分区与轮播图请求补 buvid cookie，修全分区空白（HTTP 412）。
+- TV 账号操作弹窗改真 `Dialog` 并把初焦落到「取消」；TVBox 切线路/切源修复与社区源收敛。
+- 离线下载修复（alpha.13）：DASH 续传剩余字节按当前起点扣减已修越界/416；`streamBody` 增加
+  Range 200 拒绝、206 Content-Range 校验与闭区间截断；入队加在途保留集与二次查重；下载列表与
+  通知进度条改组级 `Σ已下/Σ总量`；`finalizeGroup` 重读分件状态；新增 `BiliMT:Download` 全链日志。
+- WebDAV 日志上传显示进度/速度，>4MB 跳过 8s 档，423 Locked 等 5s 重试。
+
+### 验证
+
+- alpha.13 云编译 `49490888705`（`b411e5ec`）通过；真机 `logs_live_20261215_161607.log`
+  （dev.r2418）复测离线下载 44.2MB 共 24 个 Range 请求全部 `206` 且 `got == expected`，
+  零重试/零越界，`finalize ... video:completed, audio:completed`。
+- 各 alpha 真机验证与判读记录见对应 alpha 节及 `DEVELOPMENT_PROGRESS.md` P11-333~359。
 
 ---
 
