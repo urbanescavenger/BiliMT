@@ -150,6 +150,12 @@ BiliMT 内置红果短剧源，移动端与 TV 共用：
 B站首页分区 buvid 恢复，TV 账号弹窗焦点，离线下载续传/Range/入队/进度修复与全链日志，WebDAV 上传进度与重试。
 整合 v4.0.0-alpha.1~13。
 
+### v4.0.1-alpha
+
+| tag | 内容 |
+| --- | --- |
+| v4.0.1-alpha.1 | **YouTube 下载解析修复 + 重启刷新 TVBox/IPTV + 403 判读**（P11-360~362）。`resolveForDownload` 优先复用 VISIONOS 直链（与播放同源），失败落 NewPipe `getInfo`，修「能播不能下」；每次 App 重启后台强制刷新 TVBox 配置（忽略 5min TTL）与 IPTV 频道列表（进程内缓存 + 启动刷新，直播页手动刷新仍强拉）；判读 VISIONOS 直链 403 真因=部分会话 URL 按媒体时间 60s 截断。 |
+
 ### v4.0.0-alpha
 
 | tag | 内容 |

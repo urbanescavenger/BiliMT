@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1-alpha.1](#v401-alpha1)
 - [v4.0.0](#v400)
 - [v4.0.0-alpha.13](#v400-alpha13)
 - [v4.0.0-alpha.12](#v400-alpha12)
@@ -437,6 +438,42 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.1-alpha.1
+
+**YouTube 下载解析修复 + 每次重启刷新 TVBox/IPTV + VISIONOS 直链 403 判读（P11-360 ~ P11-362）**
+
+### YouTube「能播不能下」修复（P11-360）
+
+- **现象**：12-15 日志同一视频 `xYBhsUnqQJo` 播放走 VISIONOS direct 成功，下载 `resolveForDownload`
+  只调 NewPipe `StreamInfo.getInfo`，被 YouTube bot 闸返回 `LOGIN_REQUIRED` →「无可用直链」。
+- **修复**：`resolveForDownload` 优先复用播放同源 VISIONOS `/player`（GAPIS + 当前进程
+  visitor/cookie），取 adaptiveFormats 带 url+init/index range 的轨（按 maxHeight/codec 偏好挑
+  video、`pickAudio` 挑 audio、progressive 合并流从 `formats` 挑、支持 audioOnly）；失败才落
+  NewPipe `getInfo` 兜底；补 `resolveForDownload: VISIONOS direct ok` 日志。
+- **验证**：云编译 run `49499850979` 通过；真机下载日志见 `BiliMT:Download` 全链。
+
+### 每次 App 重启刷新 TVBox 配置 + IPTV 频道列表（P11-361）
+
+- `TvboxRepository.refreshNow()` 强制重拉 config（忽略 5min TTL）更新站点缓存/状态，失败保留旧缓存；
+- `IptvRepository` 增加进程内频道缓存（按 url+账号+密码取键）与 `Mutex`，`refresh()` 强拉，
+  `getChannels(forceRefresh)` 默认命中启动刷新的列表；直播页手动刷新仍强制重拉；
+- `AppContainer.refreshTvboxAndIptvOnStartup()` 在 `BiliTvApplication.onCreate` 并行 fire-and-forget，
+  与 15s 后的 IPTV 判活扫描共用最新频道缓存。
+- **验证**：云编译 run `49547357828` 通过；真机重启日志应有 `BiliMT:Tvbox: startup refresh ok`
+  与 `iptv startup refresh ok: channels=N`。
+
+### VISIONOS 直链 403 判读（P11-362，不改码）
+
+- TV 日志 `cicw69oqakg`(426s)、`KcCY7TU2zB8`(981s) 均在 `pos≈60s`（`bufPos=60000/60001ms`）
+  收到 403 → `direct ladder 403`；本机 curl 复现证实部分会话签出的 VISIONOS 直链**只允许前
+  60 秒媒体**（360p/1080p/audio 阈值分别 ≈3.4MB/36MB/0.95MB，均约 60s → 按时间截断），同 visitor
+  连续 5 次结果稳定，另一批会话 URL 全文件 206。非带宽/非过期。
+- 影响：直链档播放 60s 必 403；`resolveForDownload` 若拿到 capped URL 下载也会在 ~60s 处失败。
+- 修法方向（待实施）：直链 403 标记该视频跳过 direct arm、从当前 pos 走 SABR/NewPipe 主链；
+  下载 403 重解析兜底。判读见 `docs/youtube-anonymous-client-probe.md` §13。
 
 ---
 
