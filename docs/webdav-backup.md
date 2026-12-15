@@ -90,6 +90,21 @@ IP 字面量端点,避免在 DNS 已不可信时再去做主机名自举)补查 
 判据:`doh supplement cf.19961226.xyz -> …` 只在系统答案全坏时出现;随后 ping 应落到补全地址
 并成功。系统答案健康时**不触发** DoH,正常解析没有额外开销。
 
+### 补充:强制直连,绕过系统代理(P11-363)
+
+盒子开启系统代理(真机日志里的 `127.0.0.1:10808`)时,OkHttp 默认 `ProxySelector` 会把 WebDAV
+请求也送进代理:2026-12-15 日志实测 2.3MB 用了 24.5s、8.4MB 用了 30.2s,用户反馈「日志直接传很快,
+走代理到本地网络上传就慢」;而且走代理时 DNS 由代理端做,`HealthyDns` 的坏 IP 拉黑 / DoH 补全
+完全不参与。
+
+改动:`WebDavRepository` 构造时从传入的 `downloadHttpClient` `newBuilder().proxy(Proxy.NO_PROXY)`
+派生专用 client(共享连接池/Dispatcher),`probeClient` 等阶梯 client 再从它派生,所有
+`ping/put/get/mkcol` 直连。只影响 WebDAV,不改变更新下载 / IPTV / 视频下载的代理行为。
+设置 `proxy` 后 OkHttp 不再使用 `ProxySelector`,系统代理在线也照样直连,`HealthyDns` 恢复生效。
+
+验收:系统代理开启时备份实时日志,`put ... code=201 ok=true` 耗时回到直传量级,且日志出现
+`HealthyDns` 对 WebDAV 域名的 lookup 记录(证明没走代理)。
+
 ### 未做(留待有实测需求再开)
 
 - **分块/可续传**:dufs 的 `PATCH + X-Update-Range`、copyparty 的分块上传客户端侧都还没接;当前靠
