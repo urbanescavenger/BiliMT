@@ -299,3 +299,32 @@ release 是在两次 debug 成功**中间**失败的 ⇒ 不是出口 IP、也�
 **处置（P11-358）**：`getVideoDetail` 先发 `client=VISION_OS, useGapis=true` 的 `/player`，
 失败/无 `videoDetails` 再落 NewPipe `StreamInfo.getInfo`（title/description/uploadDate/头像）；
 WEB 无 token 那条不再作为来源。
+
+## 13. 2026-12-15 VISIONOS 直链 403：URL 被签成「仅前 60 秒媒体」
+
+**现象**：TV release `4.0.0-alpha.13` 日志 `logs_live_20261215_212728.log`：视频
+`cicw69oqakg`（426s）与 `KcCY7TU2zB8`（981s）播放到 `pos≈60s`（`bufPos=60000/60001ms` 卡死）
+即 `Response code: 403` → `direct ladder 403(不兜底重载,取证 P11-342)`；同场 `p0gUCImuZMU`
+（1817s）能正常播过 181s，URL `expire` 还有 ~6h，参数里无 `n`/`pot`（`nDecrypt=left` 是
+`contains("n=")` 被 `mn=` 误命中的假阳性）。
+
+**本机 curl 复现**（同一视频走 VISIONOS `/player` → 直链 Range 探测）：
+- 某些会话签出的 URL：**每个轨只能在媒体时间第 0~60 秒内取字节**——超过 60s 对应字节即 403；
+  360p itag=243（clen 23.7MB/426s）阈值 ≈3.4MB≈61s，1080p itag=299 在 58.6s(35MB) 仍 206、
+  60.3s(36MB) 即 403，音频 itag=251（约 128kbps）阈值 ≈0.95MB≈61s ⇒ **按媒体时间 60s 截断，
+  不是 1MB 字节配额/带宽**；
+- 另一批会话签出的 URL：同一视频从 0 到结尾全 206；
+- 截断与否对同一 visitorData 连续 5 次 `/player` 保持一致（5/5 capped 或 5/5 uncapped），
+  像 YouTube 按会话/visitor 分配的限流桶。
+
+**影响**：直链档播放到 60s 必 403；下载若拿到 capped URL 也会在 ~60s 媒体字节处失败
+（`resolveForDownload` 已改为 VISIONOS 直链优先，见 P11-360，需补 403 兜底）。
+
+**修法方向（待实施，P11-342 取证期已结束）**：直链档 403 时标记该视频跳过 direct arm，
+从当前 `pos` 走 SABR/NewPipe 主链续播；下载侧 403 兜底重解析（NewPipe 或其它可用直链）。
+本次先只记录判读，不改码。
+
+**另（P11-360）**：`resolveForDownload` 改为优先复用播放同源 VISIONOS `/player`（GAPIS + 当前
+visitor/cookie）取 adaptiveFormats 直链，失败再落 NewPipe `StreamInfo.getInfo`；修
+`logs_live_20261215_162357/162447/162657.log` 中「能播不能下」（NewPipe `getInfo` 撞
+`SignInConfirmNotBotException LOGIN_REQUIRED`）。
