@@ -304,7 +304,8 @@ class WebDavBackupService(
 
   /**
    * 备份单个日志文件到 `{url}/bilitv/logs/<name>`(同名覆盖)。日志分享面板「备份」按钮用:
-   * 只上传不删本地(区别于全量备份 [backup] 的备份后删除),便于逐条备份某个 crash/manual 日志。
+   * 上传成功后同样清空/删除该本地日志(与全量备份 [backup] 一致,P11-364 用户要求);
+   * 上传失败则保留本地日志。
    */
   suspend fun backupLogFile(config: WebDavConfig, info: LogCatcherUtil.LogFileInfo): Result<Unit> {
     if (!config.isConfigured) {
@@ -316,6 +317,7 @@ class WebDavBackupService(
       val bytes = withContext(Dispatchers.IO) { info.file.readBytes() }
       val ok = uploadLogFile(config, info, bytes)
       if (!ok) throw IOException("日志上传失败:${info.file.name}")
+      deleteBackedUpLogs(listOf(info))
     }
   }
 

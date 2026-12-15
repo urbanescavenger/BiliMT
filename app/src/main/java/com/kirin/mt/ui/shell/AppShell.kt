@@ -1037,6 +1037,10 @@ fun BiliTvApp(
                 onBackupLog = { info ->
                   coroutineScope.launch {
                     val result = webdavBackupService.backupLogFile(webDavConfig, info)
+                    if (result.isSuccess) {
+                      if (viewingLogFile == info.file) viewingLogFile = null
+                      refreshLogFiles()
+                    }
                     val msg = result.fold(
                       onSuccess = { localizedContext.getString(R.string.settings_logs_backup_success) },
                       onFailure = { localizedContext.getString(R.string.settings_logs_backup_failed, it.message ?: "") },
