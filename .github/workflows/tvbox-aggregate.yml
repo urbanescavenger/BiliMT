@@ -48,6 +48,29 @@ jobs:
             echo "no changes"
           fi
 
+      - name: Mirror dist to mort_debug
+        # 每日汇总的 schedule 只跑默认分支 main；同时把 dist 镜像到开发线 mort_debug，
+        # 让指向 mort_debug raw 的 TVBox 配置地址也能拿到最新清单（提交带 [skip ci]）。
+        run: |
+          set -euo pipefail
+          git fetch origin mort_debug
+          if git diff --quiet HEAD origin/mort_debug -- tools/tvbox/dist; then
+            echo "mort_debug dist already in sync"
+            exit 0
+          fi
+          git worktree add -B tvbox-dist-mirror ../mort-debug-sync origin/mort_debug
+          cp -a tools/tvbox/dist/. ../mort-debug-sync/tools/tvbox/dist/
+          cd ../mort-debug-sync
+          git config user.email "tianshideyou@proton.me"
+          git config user.name "tianshipapa"
+          git add tools/tvbox/dist
+          if git diff --cached --quiet; then
+            echo "mort_debug dist no changes"
+            exit 0
+          fi
+          git commit -m "[skip ci] chore(tvbox): 同步汇总 dist 到 mort_debug"
+          git push origin HEAD:mort_debug || { git pull --rebase origin mort_debug && git push origin HEAD:mort_debug; }
+
       - name: Prune old workflow runs (keep latest 3)
         # 只清理本工作流（TVBox Aggregate）自己的运行记录，保留最近 3 次（含本次）；
         # Android CI（debug/release）等其它 workflow 的运行记录一律不动。
