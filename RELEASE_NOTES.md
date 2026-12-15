@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.0-alpha.13](#v400-alpha13)
 - [v4.0.0-alpha.12](#v400-alpha12)
 - [v4.0.0-alpha.11](#v400-alpha11)
 - [v4.0.0-alpha.10](#v400-alpha10)
@@ -435,6 +436,45 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.0-alpha.13
+
+**离线下载：修续传越界 / Range 200 防护 / 入队竞态 / 组级进度 + 下载链日志（P11-359）**
+
+### 现象
+
+12-15 用户反馈离线下载 400M 内容出战流量约 1G，且速度显示与总量变化不一致。
+最新完整日志 `logs_live_20261215_151942.log`（dev.r2414，15:10:34 一次 YouTube
+`resolveForDownload`，通知 15:10:37~15:18:19 连续无暂停）说明**本次没有重复任务/自动重试**，
+但下载路径几乎没有日志，无法证明请求字节；代码审阅另有四处确定性缺陷。
+
+### 修复
+
+- **DASH 续传越界**：`DownloadEngine.downloadPart` 的 `mediaTotal` 改为
+  `totalSize - mediaStart`（扣除已下字节）；旧实现用全量导致续传末尾越过 EOF，
+  最后一块字节数不足被判失败，已下完的文件再续传直接 416，只能删任务重下。
+  另加「文件长度已达 targetTotal 直接判完成」自愈分支。
+- **Range 响应防线**：`streamBody` 在 `start>0` 收到 200（CDN 忽略 Range 回整包）直接拒绝；
+  206 校验 `Content-Range` 起点；闭区间按 `expected` 截断读取，服务端多发也不多读/多写。
+- **重复入队竞态**：`DownloadManager.enqueueOnIo` 加 `enqueueInFlight` 保留集
+  （`Collections.newSetFromMap` 兼容 minSdk 23），解析完成后再次 `existsActive`，修网络解析期间连点插两条任务。
+- **进度/速度口径**：移动端下载列表与前台通知进度条改按组级 `Σ已下/Σ总量`，不再取最后上报分件的
+  `fraction`（视频+音频并发来回跳/音频先完成瞬间 100%）；已下字节未收到事件时按本地文件长度兜底；
+  速度 0 也写入覆盖，避免停顿残留虚高速度。
+- **收尾状态**：`finalizeGroup` 重读最新分件状态，不再用下载前快照把已完成组留在 RUNNING 多跑一轮。
+- **日志**：新增 `BiliMT:Download` 全链日志（probe、part 起止、每个 Range 请求 HTTP code /
+  Content-Range / got / expected / 续传偏移、chunk 失败），URL 脱敏只记 host + 末段路径；
+  `DownloadMgr` 补 enqueue/queue pass/item start-end/finalize。
+
+### 验证
+
+- 云编译：`49490888705`（commit `b411e5ec`）通过。
+- 真机 `logs_live_20261215_161607.log`（dev.r2418）复测 YouTube `_kO0dTsVs2o` 720p 下载：
+  video `36145658` 字节 19 个请求、audio `8099513` 字节 5 个请求，全部 `206` 且
+  `got == expected`，0 mismatch / 0 abort / 0 io error；`finalLen == target`，
+  `finalize ... items=video:completed, audio:completed`。
 
 ---
 
