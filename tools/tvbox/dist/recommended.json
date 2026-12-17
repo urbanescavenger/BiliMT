@@ -18,8 +18,6 @@
       "name": "360 | 采集",
       "type": 1,
       "api": "https://360zy.com/api.php/provide/vod/",
-      "searchable": 1,
-      "changeable": 1,
       "group": "综合-采集站"
     },
     {
@@ -989,6 +987,16 @@
       }
     },
     {
+      "name": "-剖云-",
+      "type": 0,
+      "url": "https://www.kkvip2022.com/vip/jiexi1/?url=",
+      "ext": {
+        "header": {
+          "user-agent": "Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36"
+        }
+      }
+    },
+    {
       "name": "-全看-",
       "type": 0,
       "url": "https://jx.quankan.app/?url=",
@@ -1472,11 +1480,6 @@
       "name": "QQYI",
       "type": 1,
       "url": "http://home.jundie.top:666/jiexi.php?url="
-    },
-    {
-      "name": "随便2",
-      "type": 1,
-      "url": "https://www.nfjx.xyz/home/api?type=ys&uid=5767995&key=ijkmovxDEHIJPQRW69&url="
     },
     {
       "name": "A6",
@@ -2244,6 +2247,11 @@
       "url": "https://jx.yhzybf.com/player/jx.php?url="
     },
     {
+      "name": "ikun資源",
+      "type": 0,
+      "url": "https://www.ikdmjx.com/?url="
+    },
+    {
       "name": "A05",
       "type": 0,
       "url": "http://www.wpsseo.cn/line.php?n=7&url="
@@ -2538,29 +2546,35 @@
       }
     },
     {
-      "name": "解析23",
-      "type": 0,
-      "url": "https://www.pangujiexi.cc/jiexi.php?url="
-    },
-    {
-      "name": "DJ专线",
-      "url": "http://jx.voooe.cn/api/?key=aa70f97f8c109a3c6937ea27a98da6e0&url=",
-      "flag": [
-        "duanju"
-      ],
-      "header": {
-        "User-Agent": "Dalvik/2.1.0"
-      },
-      "type": 1
-    },
-    {
-      "name": "BLWH",
+      "name": "阳途",
       "type": 1,
-      "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
+      "url": "http://hipyapi.lxj89.top/parse/api/阳途.js?url=",
       "ext": {
-        "header": {
-          "User-Agent": "okhttp/4.9.1"
-        }
+        "flag": [
+          "qiyi",
+          "imgo",
+          "爱奇艺",
+          "奇艺",
+          "qq",
+          "qq 预告及花絮",
+          "腾讯",
+          "youku",
+          "优酷",
+          "pptv",
+          "PPTV",
+          "letv",
+          "乐视",
+          "leshi",
+          "mgtv",
+          "芒果",
+          "sohu",
+          "xigua",
+          "fun",
+          "风行"
+        ]
+      },
+      "header": {
+        "User-Agent": "Mozilla/5.0"
       }
     },
     {
@@ -2642,6 +2656,52 @@
       }
     },
     {
+      "name": "解析23",
+      "type": 0,
+      "url": "https://www.pangujiexi.cc/jiexi.php?url="
+    },
+    {
+      "name": "DJ专线",
+      "url": "http://jx.voooe.cn/api/?key=aa70f97f8c109a3c6937ea27a98da6e0&url=",
+      "flag": [
+        "duanju"
+      ],
+      "header": {
+        "User-Agent": "Dalvik/2.1.0"
+      },
+      "type": 1
+    },
+    {
+      "name": "BLWH",
+      "type": 1,
+      "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
+      "ext": {
+        "header": {
+          "User-Agent": "okhttp/4.9.1"
+        }
+      }
+    },
+    {
+      "name": "-听乐-",
+      "type": 0,
+      "url": "https://jx.dj6u.com/?url="
+    },
+    {
+      "name": "冰哲",
+      "type": 1,
+      "url": "https://jx.bingzhe.wang/api/v1/tvbox/parse?key=Rjb9UE4d4So4XY&url="
+    },
+    {
+      "name": "ovvo",
+      "type": 0,
+      "url": "https://json.ovvo.pro/jx.php?url="
+    },
+    {
+      "name": "dytt",
+      "type": 0,
+      "url": "https://vip.dyttzyplay.com/?url="
+    },
+    {
       "name": "主解析",
       "type": 0,
       "url": "https://kalbim.xatut.top/kalbim2025/781718/play/video_player.php?url=",
@@ -2666,11 +2726,6 @@
           "哔哩"
         ]
       }
-    },
-    {
-      "name": "11号解析",
-      "type": 0,
-      "url": "https://api.qianqi.net/vip/?url="
     }
   ]
 }
