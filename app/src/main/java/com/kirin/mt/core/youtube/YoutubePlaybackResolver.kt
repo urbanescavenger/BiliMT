@@ -90,6 +90,8 @@ class YoutubePlaybackResolver(
    * 它跑一次真实桌面 WebView 的 watch 页,截获浏览器自己发的 SABR POST;那份材料服务端才认。
    */
   private val sabrHarvester: YoutubeSabrHarvester? = null,
+  /** 已登录的 YouTube 账号：有登录态时优先走 VISIONOS 直链(登录身份播放)，匿名默认链路保持不变。 */
+  private val youtubeAccountStore: YoutubeAccountStore? = null,
 ) {
 
   /** 从 player base.js 提取的 signatureTimestamp（对齐 youtubei.js Player.ts #getSignatureTimestamp）。 */
@@ -179,8 +181,19 @@ class YoutubePlaybackResolver(
     // (2026-08 起 IOS 需 GVS PO token,无 token 仅 ~1MB 配约 1 分钟,结构性死刑)。
     // 档位语义与 Dash/WebSabr 一致=「先走这条路」,不进兜底链:单臂失败即落下方现有全链
     // (NewPipe 主链),选中失败也不比默认档更糟;未选中整块跳过。
-    val directArm = when (deliveryPriority) {
-      YoutubeDeliveryPriority.VisionOsDirect -> InnerTubeClient.Client.VISION_OS to true
+    val accountLoggedIn = runCatching {
+      youtubeAccountStore?.account?.first()?.isLoggedIn == true
+    }.getOrDefault(false)
+    val directArm = when {
+      // 有登录态时优先用 VISIONOS 直链走登录身份播放(即使用户保持默认「NewPipe 优先」)；
+      // 直链失败仍会落下面所选优先级的现有链。
+      accountLoggedIn -> {
+        if (deliveryPriority != YoutubeDeliveryPriority.VisionOsDirect) {
+          Log.i(Tag, "account logged in → prefer VISIONOS direct first (deliveryPriority=$deliveryPriority)")
+        }
+        InnerTubeClient.Client.VISION_OS to true
+      }
+      deliveryPriority == YoutubeDeliveryPriority.VisionOsDirect -> InnerTubeClient.Client.VISION_OS to true
       else -> null
     }
     if (directArm != null) {
