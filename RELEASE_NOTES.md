@@ -3,6 +3,7 @@
 ## 目录
 
 - [v4.0.1](#v401)
+- [v4.0.1-alpha.6](#v401-alpha6)
 - [v4.0.1-alpha.5](#v401-alpha5)
 - [v4.0.1-alpha.4](#v401-alpha4)
 - [v4.0.1-alpha.3](#v401-alpha3)
@@ -475,6 +476,21 @@
 - 真机：dev.r2447（Pipe 优先）日志 `logs_live_20261220_002203.log.gz` 验证端到端成功起播 2160p。
 
 ---
+
+## v4.0.1-alpha.6
+
+**简介/下载接入 Pipe MWEB 登录链（SABR 分段下载）+ 播放列表弹窗隐藏「下载」自动存档（P11-378 ~ P11-379）**
+
+### 简介与下载（P11-378）
+
+- **简介/详情**：登录态优先走 `Client.MWEB /player`（MWEB 客户端 + 账号 Cookie/Authorization/X-Origin），解析 `videoDetails/shortDescription`；受限出口不再因 VISIONOS 登录态被 bot 闸拦而简介空白。真机 dev.r2451 日志：`getVideoDetail MWEB loggedIn videoDetails=true descLen=291`。
+- **下载**：登录态且 VISIONOS 直链失败后新增 `resolveDownloadFromPipeSabr`，复用 Pipe 路径的 MWEB `/player` + SABR 会话；下载引擎识别 `sabr://` 分件，使用 `SabrMediaFetcher` 顺序拉取 init + media 段写入本地文件，视频/音频两文件由离线播放器 `MergingMediaSource` 现场合并（无需 ffmpeg）。
+  - 真机 dev.r2451 验证：1080p itag137 + audio itag140，视频 528 段 / 362,971,803B、音频 295 段 / 47,631,536B 全部完成；估算大小与实际误差 <1.3KB；分段无重复请求、无 retry/evict。
+  - 进度上报包含下载字节/总字节/速度；SABR 会话在进程内存，下载中途进程重启需重新下载该分件。
+
+### 播放列表（P11-379）
+
+- 长按视频「加入播放列表」选择弹窗过滤「下载」自动存档列表，不再显示也不参与确认差量；「下载」仍由下载完成自动入列，不可手动加入/移除。
 
 ## v4.0.1-alpha.5
 
