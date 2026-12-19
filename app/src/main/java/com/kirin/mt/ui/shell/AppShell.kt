@@ -896,6 +896,7 @@ fun BiliTvApp(
                 onClearCache = {
                   coroutineScope.launch {
                     val result = appCacheManager.clearCache()
+                    updateManager.resetAfterCacheClear()
                     cacheSizeBytes = appCacheManager.cacheSizeBytes()
                     refreshLogFiles()
                     Toast.makeText(

@@ -355,6 +355,7 @@ fun MobileSettingsScreen(
       onClick = {
         scope.launch {
           val result = appCacheManager.clearCache()
+          updateManager.resetAfterCacheClear()
           cacheSizeBytes = appCacheManager.cacheSizeBytes()
           Toast.makeText(
             context,

@@ -13,10 +13,12 @@ class AppCacheManager(context: Context) {
   private val appContext = context.applicationContext
   private val logDir: File
     get() = File(appContext.filesDir, LOG_DIR_NAME)
+  private val updatesDir: File
+    get() = File(appContext.filesDir, "updates")
 
   suspend fun cacheSizeBytes(): Long {
     return withContext(Dispatchers.IO) {
-      appContext.cacheDir.sizeBytes() + logDir.sizeBytes()
+      appContext.cacheDir.sizeBytes() + logDir.sizeBytes() + updatesDir.sizeBytes()
     }
   }
 
@@ -28,7 +30,7 @@ class AppCacheManager(context: Context) {
       // cacheDir 里有什么(与播放故障的因果链靠这个判断)。
       val cacheDir = appContext.cacheDir
       val entries = cacheDir.listFiles()?.map { "${it.name}(${if (it.isDirectory) "d" else "${it.length()}B"})" }.orEmpty()
-      val beforeBytes = cacheDir.sizeBytes() + logDir.sizeBytes()
+      val beforeBytes = cacheDir.sizeBytes() + logDir.sizeBytes() + updatesDir.sizeBytes()
       Log.i(TAG, "clearCache start before=${beforeBytes / 1024}KB entries=${entries.size} [${entries.take(20).joinToString(",")}]")
 
       appContext.imageLoader.memoryCache?.clear()
@@ -36,6 +38,12 @@ class AppCacheManager(context: Context) {
       Log.i(TAG, "clearCache coil memory+disk cache cleared")
       cacheDir.listFiles()?.forEach { child -> child.deleteRecursively() }
       Log.i(TAG, "clearCache cacheDir wiped dir=${cacheDir.path}")
+      // 更新安装包在 filesDir/updates(不被系统回收),清缓存时一并清掉,否则 UI 仍可能把旧包当作已下载。
+      if (updatesDir.exists()) {
+        updatesDir.listFiles()?.forEach { child -> child.deleteRecursively() }
+        updatesDir.delete()
+      }
+      Log.i(TAG, "clearCache updatesDir wiped dir=${updatesDir.path}")
 
       // 停止日志写入后再清理日志文件，避免 logcat 进程持有 fd 导致残留。
       LogCatcherUtil.stopLiveLogging()
