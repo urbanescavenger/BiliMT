@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1-alpha.5](#v401-alpha5)
 - [v4.0.1-alpha.4](#v401-alpha4)
 - [v4.0.1-alpha.3](#v401-alpha3)
 - [v4.0.1-alpha.2](#v401-alpha2)
@@ -443,6 +444,37 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.1-alpha.5
+
+**新增「Pipe 优先」播放路径（PipePipe 成熟登录链）+ yt-dlp/ejs 0.9.0 solver + WEB/harvest 登录态补全（P11-372 ~ P11-377）**
+
+### 新增「Pipe 优先」播放路径（P11-377）
+
+- 设置 → 播放优先级新增「Pipe 优先」选项。
+- 完全复用 PipePipe 成熟登录方案：
+  - 新增 `Client.MWEB`：iPad Safari UA、`clientName=MWEB`、`X-YouTube-Client-Name: 2`、`X-Youtube-Client-Version`、`DNT: 1`，登录态下带 `Cookie + Authorization(SAPISIDHASH) + X-Origin`。
+  - SABR `ClientInfo` 使用 MWEB（`clientName=2`）。
+  - 用自有 MWEB `/player` URL + 完整格式阶梯 + harvest 页面真 token + 新 solver 解 `n` + SABR 会话，不依赖 harvest 材料 URL，不触发材料格式墙。
+  - 跳过 VISIONOS 直连，避免受限出口上的 `LOGIN_REQUIRED` 空转。
+- 真机 dev.r2447 日志验证成功：
+  - `Pipe(MWEB) 优先 ... arm=B`
+  - `harvest: load watch ... account=logged` → 捕获真 token `87B`
+  - `postJson /player client=MWEB ... account=logged` → `playable=OK`
+  - `solver: ok challenges=1 nChanged=true` → `n transformed`
+  - `playerState=3(READY)`，480p 起播并自动升档到 1440p / 2160p，全程无 `LOGIN_REQUIRED` / 格式墙。
+
+### yt-dlp/ejs solver 升级到 0.9.0（P11-377）
+
+- 替换旧的 `meriyah + astring + yt.solver.core.js`，改用 yt-dlp/ejs 0.9.0 官方 release（`yt.solver.lib.min.js` + `yt.solver.core.min.js`，Unlicense），支持当前 `player-plasma-es6-tcl` 变体。
+- 新增 require shim 与 driver 的 `jsc.default` 适配；Kotlin 按 `responses[0]` 解析 n 并打印 solver error（修正旧逻辑在 n 报错时误取 sig 空 result 导致 `challenges=0`）。
+
+### WEB / harvest 登录态补全（P11-372 ~ P11-376）
+
+- **P11-372**：已登录时播放自动优先 VISIONOS 直链，不再被默认「NewPipe 优先」跳过登录态。
+- **P11-373**：WEB 通路补登录态——WebView 分支传递账号 Cookie / Authorization / `X-Origin` / `DNT` / `X-Youtube-Bootstrap-Logged-In: true`，并修正 Cookie 头逐条写入 CookieManager。
+- **P11-374**：harvest WebView 播种账号 Cookie（长 visitorData 配对），受限出口下 watch 页以登录态起播并采到真 token。
+- **P11-375 / P11-376**：新增 WEB 登录态臂 D（直接使用 harvest 完整材料，跳过 n-decrypt solver），对齐材料 served 格式并支持同位置材料复用；作为 Pipe 路径失败时的保留兜底/实验路径。
 
 ## v4.0.1-alpha.4
 
