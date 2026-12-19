@@ -22,9 +22,14 @@ data class YoutubeAccount(
   val isLoggedIn: Boolean
     get() = YoutubeAuth.isAuthenticatedCookie(cookie)
 
-  /** 登录 cookie 里携带的 VISITOR_INFO1_LIVE（值即 visitorData proto），用于和 /player 配对。 */
+  /**
+   * 登录 cookie 里携带的 VISITOR_INFO1_LIVE——仅当其是长 visitorData proto 时可用。
+   * 实测 WebView 登录后保存的 VISITOR_INFO1_LIVE 常是 11 位短 ID（非 visitorData proto），
+   * 直接塞进 /player context 会拿到 747B 错误响应（TK 实测 short_both/short_body 均 200 但无流）。
+   */
   val visitorData: String?
     get() = YoutubeAuth.cookieValue(cookie, "VISITOR_INFO1_LIVE")
+      ?.takeIf { it.length >= 40 && it.startsWith("Cg") }
 }
 
 /** YouTube cookie 解析与 SAPISIDHASH 授权头生成（对齐 PipePipe/yt-dlp 的已登录请求头）。 */
@@ -51,6 +56,14 @@ object YoutubeAuth {
 
   fun cookieValue(cookie: String?, name: String): String? =
     parseCookies(cookie)[name]?.takeIf { it.isNotBlank() }
+
+  /** 账号 cookie 头里把 VISITOR_INFO1_LIVE 替换为当前真实长 visitorData（配对 /player 会话）。 */
+  fun withVisitorCookie(cookie: String?, visitorData: String): String {
+    if (cookie.isNullOrBlank()) return "VISITOR_INFO1_LIVE=$visitorData"
+    val map = LinkedHashMap(parseCookies(cookie))
+    map["VISITOR_INFO1_LIVE"] = visitorData
+    return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+  }
 
   /** 登录 cookie 形状：LOGIN_INFO + 至少一个 SAPISID 家族 cookie。 */
   fun isAuthenticatedCookie(cookie: String?): Boolean {

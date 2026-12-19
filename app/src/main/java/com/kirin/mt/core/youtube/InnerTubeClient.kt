@@ -93,14 +93,18 @@ class InnerTubeClient(
     // 避免冷启动 WebView 引导吃掉 feed 4s 预算（真机 alpha.94 feed 全超时根因）。
     ensureRealSessionData(requireBrowserSession = viaWebView)
     val account = currentYoutubeAccount()
-    // 已登录时 cookie/visitor 都以账号会话为准；匿名时保持原有覆盖/会话逻辑。
-    val accountVisitor = account?.visitorData
+    // 已登录时：长 visitorData 优先（cookie 里若是 11 位短 VISITOR_INFO1_LIVE 不可用，回退 sw.js_data 真实 visitorData）。
+    val accountVisitor = account?.let { it.visitorData ?: currentVisitorData() }
     val effectiveVisitor = when {
-      account != null && accountVisitor != null -> accountVisitor
+      account != null -> accountVisitor ?: currentVisitorData()
       visitorOverride != null -> visitorOverride
       else -> currentVisitorData()
     }
-    val effectiveCookie = account?.cookie ?: cookieOverride ?: currentSessionCookies()
+    val effectiveCookie = when {
+      account != null -> YoutubeAuth.withVisitorCookie(account.cookie, effectiveVisitor)
+      cookieOverride != null -> cookieOverride
+      else -> currentSessionCookies()
+    }
     val body = buildJsonObject {
       // 业务字段在前，context 在后（youtubei.js 的 ...payload 后接 context）
       payload.forEach { (key, value) -> put(key, value) }
@@ -114,7 +118,7 @@ class InnerTubeClient(
         "context",
         contextOverride ?: buildContext(
           client = client,
-          visitorDataOverride = if (contextOverride == null) accountVisitor else null,
+          visitorDataOverride = if (contextOverride == null && account != null) effectiveVisitor else null,
         ),
       )
     }
@@ -243,7 +247,7 @@ class InnerTubeClient(
   suspend fun postVisionOsPlayerReload(videoId: String, reloadToken: String): JsonObject = withContext(Dispatchers.IO) {
     ensureRealSessionData(requireBrowserSession = true)
     val account = currentYoutubeAccount()
-    val accountVisitor = account?.visitorData
+    val accountVisitor = account?.let { it.visitorData ?: currentVisitorData() }
     val cpn = randomCpn16()
     val body = buildJsonObject {
       put("videoId", videoId)
@@ -279,7 +283,10 @@ class InnerTubeClient(
       .header("User-Agent", Client.VISION_OS.userAgent)
       .header("X-Goog-Visitor-Id", accountVisitor ?: currentVisitorData())
     if (account != null) {
-      requestBuilder.header("Cookie", account.cookie.orEmpty())
+      requestBuilder.header(
+        "Cookie",
+        YoutubeAuth.withVisitorCookie(account.cookie, accountVisitor ?: currentVisitorData()),
+      )
       // GAPIS base 不能带 X-Origin(TK 实测 HTTP 400),只带 Authorization。
       YoutubeAuth.authorizationHeader(account.cookie)?.let {
         requestBuilder.header("Authorization", it)
