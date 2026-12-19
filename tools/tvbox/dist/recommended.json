@@ -1,5 +1,5 @@
 {
-  "spider": "http://oss4liview.moji.com/thd_file/2026/12/18/2dc2895ed77d94cfb368acd4bae8cde7.jpg;md5;eccfaa9c5738fe1b4941586f8558416b",
+  "spider": "http://oss4liview.moji.com/thd_file/2026/12/19/01afdba81732da873f3cac358cd26262.jpg;md5;27a4dc1c26a0a839ba248264a8e9245e",
   "wallpaper": "https://www.loliapi.com/acg/",
   "logo": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaFile/3CEAE9E_773_wexfnw_20250911190012684newMediaFile.gif",
   "sites": [
@@ -38,15 +38,6 @@
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
-      "group": "综合-采集站"
-    },
-    {
-      "key": "如意资源",
-      "name": "🌼如意┃影视🌼",
-      "type": 1,
-      "api": "http://cj.rycjapi.com/api.php/provide/vod",
-      "searchable": 1,
-      "quickSearch": 1,
       "group": "综合-采集站"
     },
     {
@@ -2672,196 +2663,19 @@
       "type": 1
     },
     {
-      "name": "tkys",
+      "name": "BLWH",
       "type": 1,
-      "url": "https://rx.bt5v.com/json/jsonindex.php/?url=",
+      "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
       "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
-          "mgtv",
-          "芒果",
-          "rx",
-          "ltnb",
-          "bilibili",
-          "1905",
-          "xigua"
-        ]
-      }
-    },
-    {
-      "name": "2-小猫咪",
-      "type": 0,
-      "url": "http://player.xmmi.xyz/player/?url="
-    },
-    {
-      "name": "ğŸ’‹Soä¸¶",
-      "type": 0,
-      "url": "https://tljiaqing.nde.tw/m3u8/?url="
-    },
-    {
-      "name": "万能",
-      "url": "https://json.legendwhb.cn/llq/?url=",
-      "type": 0,
-      "ext": {
-        "flag": [
-          "qiyi",
-          "imgo",
-          "爱奇艺",
-          "奇艺",
-          "qq",
-          "腾讯",
-          "youku",
-          "优酷",
-          "pptv",
-          "PPTV",
-          "letv",
-          "乐视",
-          "leshi",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "mgtv",
-          "芒果",
-          "sohu",
-          "xigua",
-          "fun",
-          "风行"
-        ],
-        "header": {
-          "User-Agent": "Mozilla/5.0"
-        }
-      },
-      "header": {
-        "User-Agent": "Mozilla/5.0"
-      }
-    },
-    {
-      "name": "Fosi",
-      "url": "https://play.fositv.com/?url=",
-      "type": 0,
-      "ext": {
-        "flag": [
-          "qiyi",
-          "imgo",
-          "爱奇艺",
-          "奇艺",
-          "qq",
-          "腾讯",
-          "youku",
-          "优酷",
-          "pptv",
-          "PPTV",
-          "letv",
-          "乐视",
-          "leshi",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "mgtv",
-          "芒果",
-          "sohu",
-          "xigua",
-          "fun",
-          "风行"
-        ],
-        "header": {
-          "User-Agent": "Mozilla/5.0"
-        }
-      },
-      "header": {
-        "User-Agent": "Mozilla/5.0"
-      }
-    },
-    {
-      "name": "七彩",
-      "url": "https://www.xymav.com/?url=",
-      "type": 0,
-      "ext": {
-        "flag": [
-          "qiyi",
-          "imgo",
-          "爱奇艺",
-          "奇艺",
-          "qq",
-          "腾讯",
-          "youku",
-          "优酷",
-          "pptv",
-          "PPTV",
-          "letv",
-          "乐视",
-          "leshi",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩",
-          "mgtv",
-          "芒果",
-          "sohu",
-          "xigua",
-          "fun",
-          "风行"
-        ],
-        "header": {
-          "User-Agent": "Mozilla/5.0"
-        }
-      },
-      "header": {
-        "User-Agent": "Mozilla/5.0"
-      }
-    },
-    {
-      "name": "精选1",
-      "type": 0,
-      "url": "https://svip.ikumiao.icu/dm/?uid=4292751&key=dikpqruyBHLNQW0346&url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "letv",
-          "乐视",
-          "pptv",
-          "PPTV",
-          "sohu",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩"
-        ],
-        "header": {
-          "User-Agent": "Lavf/58.12.100"
-        }
-      }
-    },
-    {
-      "name": "👉测试解析👈",
-      "type": 1,
-      "url": "http://php.xuan666.icu/高兴/api8.php?url=",
-      "ext": {
-        "flag": [
-          "味精4K",
-          "mgtv",
-          "qq"
-        ],
         "header": {
           "User-Agent": "okhttp/4.9.1"
         }
       }
+    },
+    {
+      "name": "FosiPlayer",
+      "type": 0,
+      "url": "https://play.fositv.com/?url="
     },
     {
       "name": "主解析",
@@ -2890,79 +2704,24 @@
       }
     },
     {
-      "name": "qiao",
+      "name": "组C4K·E",
       "type": 1,
-      "url": "https://www.qiaoji8.com/tvbox/neibu.php?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "tucheng",
-          "sohu",
-          "搜狐",
-          "letv",
-          "乐视",
-          "mgtv",
-          "芒果",
-          "tnmb",
-          "seven",
-          "yzm",
-          "aliyun",
-          "RJuMao",
-          "bilibili",
-          "1905",
-          "xinvip",
-          "XAL",
-          "qiqi",
-          "XALS",
-          "YuMi-vip"
-        ]
-      }
+      "url": "http://175.24.181.180:5000/api/jiexi/common?Key=Dg3tqWmzSgcKGlZY2c&url="
     },
     {
-      "name": "快看",
+      "name": "组4K·C",
       "type": 1,
-      "url": "http://api.8a5.cn/parse/kuaikan/de.php?key=Qiuyi&url="
+      "url": "https://vip1.123jx.vip/api/?key=f60311e9bc7c1eac9dcaf5e336647b65&url="
     },
     {
-      "name": "GGTV自用",
+      "name": "组4K·P",
       "type": 1,
-      "url": "https://play.fuqizhishi.com/qunyou/API.php?appkey=Qqun493192284zhuanyongqingwushangchuanwangluochuanbo&url="
+      "url": "https://jx.meilinvps.com/api/?key=7dba17e4cc9b887faf7afaf9a20fd391&url="
     },
     {
-      "name": "GGTV聚合",
-      "type": 1,
-      "url": "https://play.fuqizhishi.com/xiaobai/API.php?appkey=ganggang&url="
-    },
-    {
-      "name": "解析27",
-      "type": 1,
-      "url": "https://www.administratorw.com/video.php?url="
-    },
-    {
-      "name": "百域",
-      "url": "https://jx.618g.com/?url=",
-      "type": 0
-    },
-    {
-      "name": "听乐",
-      "url": "https://jx.dj6u.com/?url=",
-      "type": 1
-    },
-    {
-      "name": "维多",
-      "url": "https://jx.ivito.cn/?url=",
-      "type": 0
-    },
-    {
-      "name": "官方",
-      "type": 1,
-      "url": "https://google.com/api/?url="
+      "name": "官方·达嘎",
+      "type": 0,
+      "url": "https://www.daga.cc/vip1/?url="
     }
   ]
 }
