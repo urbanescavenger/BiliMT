@@ -709,6 +709,19 @@ class InnerTubeClient(
   }
 
   /**
+   * harvest WebView 播种用 cookie：已登录时用账号 Cookie（VISITOR_INFO1_LIVE 替换为当前长
+   * visitorData 配对会话），否则沿用匿名会话 cookie。让 watch 页以登录态起播并发出 SABR POST。
+   */
+  suspend fun currentHarvestCookieHeader(): String {
+    val account = currentYoutubeAccount()
+    if (account != null) {
+      val visitor = account.visitorData ?: currentVisitorData()
+      return YoutubeAuth.withVisitorCookie(account.cookie, visitor)
+    }
+    return currentSessionCookies()
+  }
+
+  /**
    * SABR StreamerContext.ClientInfo（对齐 googlevideo `streamer_context.proto` ClientInfo）。
    * 用 sw.js_data 拉到的真实浏览器指纹字段（WEB 绑定，对齐 poToken 是 WEB challenge 铸的）。
    * clientName 用 X-Youtube-Client-Name 的数值（WEB=1）；clientFormFactor=UNKNOWN_FORM_FACTOR(0)。
