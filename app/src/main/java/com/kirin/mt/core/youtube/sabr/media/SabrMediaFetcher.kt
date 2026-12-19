@@ -1275,6 +1275,15 @@ internal class SabrMediaFetcher(
     }
   }
 
+  /** P11-378:下载路径直接绑定目标音/视频 FormatId(不经 Media3 Representation)。 */
+  internal fun bindDownloadFormats(audio: FormatId?, video: FormatId?) {
+    audioFormat = audio
+    videoFormat = video
+  }
+
+  /** P11-378:下载路径在 init 请求后读取服务端声明的总段数。 */
+  internal fun endSegmentNumber(itag: Int): Long? = initializedFormats[itag]?.endSegmentNumber
+
   /** P11-286:最后真正交付过视频 media 的 itag(-1 = 还没有)。供 ABR 的升档 settle 判据。 */
   fun getLastDeliveredVideoItag(): Int = lastDeliveredVideoItag
 

@@ -1,8 +1,14 @@
 package com.kirin.mt.core.download
 
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import com.kirin.mt.core.youtube.sabr.SabrStreamRegistry
+import com.kirin.mt.core.youtube.sabr.media.SabrMediaFetcher
+import com.kirin.mt.core.youtube.sabr.media.SabrSegmentRequest
+import com.kirin.mt.core.youtube.sabr.media.SabrTerminalException
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
@@ -95,6 +101,10 @@ class DownloadEngine(
     shouldPause: () -> Boolean,
   ): PartDownloadResult = withContext(Dispatchers.IO) {
     file.parentFile?.mkdirs()
+    // P11-378:Pipe/MWEB SABR 分件——URL 形如 sabr://youtube/<sid>?stream=video&itag=N&videoId=..
+    if (part.url.startsWith("sabr://")) {
+      return@withContext downloadSabrPart(part, file, onProgress, shouldPause)
+    }
     val initStart = part.initRange?.substringBefore("-")?.toLongOrNull()
     val initEnd = part.initRange?.substringAfter("-")?.toLongOrNull()
     val hasDash = initStart != null && initEnd != null
@@ -331,6 +341,125 @@ class DownloadEngine(
     } catch (e: IOException) {
       Log.w(LogTag, "req $tag io error: ${e.javaClass.simpleName}: ${e.message}")
       -1L
+    }
+  }
+
+  /**
+   * P11-378:Pipe/MWEB SABR 分件下载——复用播放同款 [SabrMediaFetcher] 逐段取数并按顺序写入本地文件
+   * (init 段 + media 段 1..endSegmentNumber). 离线播放器用 ProgressiveMediaSource 读视频/音频两个文件,
+   * 无需 ffmpeg 现场 mux。会话来自 [SabrStreamRegistry](resolveForDownload 时注册)。
+   */
+  private fun downloadSabrPart(
+    part: DownloadItemEntity,
+    file: File,
+    onProgress: (DownloadProgress) -> Unit,
+    shouldPause: () -> Boolean,
+  ): PartDownloadResult {
+    val uri = Uri.parse(part.url)
+    val sid = uri.pathSegments.firstOrNull()
+      ?: return PartDownloadResult(false, false, "SABR URL 缺少 sessionId")
+    val entry = SabrStreamRegistry.get(sid)
+      ?: return PartDownloadResult(false, false, "SABR 会话已失效，请重新下载")
+    val session = entry.session
+    val stream = uri.getQueryParameter("stream") ?: "video"
+    val isAudio = stream == "audio"
+    val videoItag = uri.getQueryParameter("itag")?.toIntOrNull()
+    val targetFmt = if (isAudio) {
+      session.audioFormatId
+    } else {
+      videoItag?.let { session.videoFormat(it) } ?: session.videoFormatId
+    }
+    val fetcher = SabrMediaFetcher(entry, client)
+    // audio-only 分件只绑 audio(bitfield=1,避免服务端推大视频流);视频分件同时绑 audio+video
+    // (MWEB 会话 bitfield=0 需要音轨参与,否则易触发 no_audio_selected;音频段被缓存忽略)。
+    if (isAudio) fetcher.bindDownloadFormats(targetFmt, null) else fetcher.bindDownloadFormats(session.audioFormatId, targetFmt)
+    Log.i(
+      LogTag,
+      "sabr part start id=${part.id} dl=${part.downloadId} stream=$stream itag=${targetFmt.itag} " +
+        "videoId=${uri.getQueryParameter("videoId") ?: "?"} total=${part.totalSize}",
+    )
+
+    var downloaded = 0L
+    var lastEmit = 0L
+    var lastEmitBaseline = 0L
+    var initWritten = false
+    var out: FileOutputStream? = null
+    fun emit(force: Boolean = false) {
+      val now = SystemClock.elapsedRealtime()
+      if (!force && now - lastEmit < emitIntervalMs) return
+      val total = maxOf(part.totalSize, downloaded).takeIf { it > 0L } ?: -1L
+      val speed = if (lastEmit > 0L && now > lastEmit) {
+        (downloaded - lastEmitBaseline).coerceAtLeast(0L).toDouble().div(now - lastEmit).times(1000).toLong()
+      } else 0L
+      lastEmit = now
+      lastEmitBaseline = downloaded
+      onProgress(DownloadProgress(part.downloadId, part.id, downloaded, total, speed))
+    }
+    fun writeSegment(seg: com.kirin.mt.core.youtube.sabr.media.SabrSegment) {
+      val streamOut = out ?: return
+      for (chunk in seg.data) {
+        if (chunk.isNotEmpty()) streamOut.write(chunk)
+      }
+      downloaded += seg.length()
+    }
+
+    try {
+      if (shouldPause()) return PartDownloadResult(false, false, null)
+      val initSeg = fetcher.getNextSegment(SabrSegmentRequest.initRequest(targetFmt.itag, 0L, 1f))
+      out = FileOutputStream(file)
+      initWritten = true
+      writeSegment(initSeg)
+      Log.i(
+        LogTag,
+        "sabr init id=${part.id} itag=${targetFmt.itag} bytes=${initSeg.length()} seq=${initSeg.sequenceNumber}",
+      )
+      val endSeq = fetcher.endSegmentNumber(targetFmt.itag)
+      if (endSeq == null || endSeq < 0L) {
+        Log.w(LogTag, "sabr part id=${part.id} itag=${targetFmt.itag} 未收到 FORMAT_INITIALIZATION_METADATA/endSegmentNumber")
+        return PartDownloadResult(false, true, "SABR 未返回总段数")
+      }
+      Log.i(LogTag, "sabr endSegNum id=${part.id} itag=${targetFmt.itag} endSeq=$endSeq")
+      emit(force = true)
+      var startMs = 0L
+      val buffered = ArrayList<Long>()
+      buffered.add(0L)
+      var seq = 1L
+      while (seq <= endSeq) {
+        if (shouldPause()) {
+          Log.i(LogTag, "sabr part paused id=${part.id} itag=${targetFmt.itag} seq=$seq/$endSeq bytes=$downloaded")
+          return PartDownloadResult(false, true, null)
+        }
+        val seg = fetcher.getNextSegment(
+          SabrSegmentRequest(
+            formatItag = targetFmt.itag,
+            playerPositionMs = startMs,
+            playbackSpeed = 1f,
+            segment = seq,
+            segmentStartTimeMs = startMs,
+            bufferedSegments = ArrayList(buffered),
+          ),
+        )
+        writeSegment(seg)
+        if (seg.header.durationMs > 0L) startMs += seg.header.durationMs
+        buffered.add(seq)
+        if (seq % 20L == 0L || seq == endSeq) {
+          Log.i(LogTag, "sabr progress id=${part.id} itag=${targetFmt.itag} seq=$seq/$endSeq bytes=$downloaded")
+        }
+        emit()
+        seq++
+      }
+      out?.flush()
+      emit(force = true)
+      Log.i(LogTag, "sabr part done id=${part.id} itag=${targetFmt.itag} segs=$endSeq bytes=$downloaded fileLen=${file.length()}")
+      return PartDownloadResult(true, true, null)
+    } catch (e: SabrTerminalException) {
+      Log.w(LogTag, "sabr part terminal id=${part.id} itag=${targetFmt.itag}: ${e.message}")
+      return PartDownloadResult(false, initWritten, e.message ?: "SABR terminal")
+    } catch (e: Exception) {
+      Log.w(LogTag, "sabr part error id=${part.id} itag=${targetFmt.itag}: ${e.javaClass.simpleName}: ${e.message}")
+      return PartDownloadResult(false, initWritten, "${e.javaClass.simpleName}: ${e.message}")
+    } finally {
+      runCatching { out?.close() }
     }
   }
 

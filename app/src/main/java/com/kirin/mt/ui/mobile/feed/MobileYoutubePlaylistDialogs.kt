@@ -130,11 +130,13 @@ fun MobilePlaylistPickerDialog(
 ) {
   val scope = rememberCoroutineScope()
   val playlists by youtubePlaylistStore.playlists.collectAsState(initial = emptyList())
+  // 手动加入播放列表时隐藏「下载」自动存档列表(仅由下载完成自动入列,不可手动加入/移除)。
+  val selectablePlaylists = playlists.filter { it.name != DOWNLOAD_PLAYLIST_NAME }
   var showCreate by remember { mutableStateOf(false) }
   // 勾选态(仅本地,确认才写库):true=要加入该列表,false=要移除。初始对应当前归属。
   val pending = remember { mutableStateMapOf<String, Boolean>() }
-  LaunchedEffect(playlists) {
-    playlists.forEach { pl ->
+  LaunchedEffect(selectablePlaylists) {
+    selectablePlaylists.forEach { pl ->
       if (!pending.containsKey(pl.name)) {
         pending[pl.name] = pl.videos.any { it.bvid == video.bvid }
       }
@@ -152,30 +154,19 @@ fun MobilePlaylistPickerDialog(
             .heightIn(max = 360.dp)
             .verticalScroll(rememberScrollState()),
         ) {
-          playlists.forEach { pl ->
+          selectablePlaylists.forEach { pl ->
             val checked = pending[pl.name] ?: false
-            // 「下载」是下载自动存档列表:只能取消勾选移除存档,禁止手动勾选加入。
-            val autoArchive = pl.name == DOWNLOAD_PLAYLIST_NAME
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .clickable {
-                  // 自动存档列表只允许取消(移除),点中仍勾着时给一次去掉机会;未勾则不可加入。
-                  if (autoArchive) { if (checked) pending[pl.name] = false }
-                  else pending[pl.name] = !checked
-                }
+                .clickable { pending[pl.name] = !checked }
                 .padding(vertical = 4.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Checkbox(
                 checked = checked,
-                // 禁用手动加入(勾选);但已入列时点击行/勾选框仍可取消(移除)。
-                enabled = !autoArchive,
-                onCheckedChange = {
-                  if (autoArchive) { if (!it) pending[pl.name] = false }
-                  else pending[pl.name] = it
-                },
+                onCheckedChange = { pending[pl.name] = it },
               )
               Text(
                 pl.name,
@@ -185,8 +176,7 @@ fun MobilePlaylistPickerDialog(
               )
               Spacer(Modifier.weight(1f))
               Text(
-                text = if (autoArchive) stringResource(R.string.playlist_auto_archive)
-                  else "${pl.videos.size} 个",
+                text = "${pl.videos.size} 个",
                 color = BiliColors.TextSecondary,
                 style = MaterialTheme.typography.labelSmall,
               )
@@ -204,7 +194,7 @@ fun MobilePlaylistPickerDialog(
       confirmButton = {
         TextButton(onClick = {
           scope.launch {
-            playlists.forEach { pl ->
+            selectablePlaylists.forEach { pl ->
               val want = pending[pl.name] ?: false
               val inList = pl.videos.any { it.bvid == video.bvid }
               if (want && !inList) youtubePlaylistStore.addVideo(pl.name, video)

@@ -771,8 +771,31 @@ class YoutubeRepository(
       put("contentCheckOk", true)
       put("racyCheckOk", true)
     }
-    // B:VISIONOS /player(与播放同源)。WEB 无 token 那条已被匿名闸降级,不再作为来源。
-    val visionOsDetail = runCatching {
+    // P11-378:登录态详情优先走 PipePipe 同款 MWEB /player(受限出口 VISIONOS 登录态仍被 bot 闸拦,
+    // MWEB 带账号 Cookie+Authorization+X-Origin 返回 videoDetails/shortDescription)。
+    val mwebDetail = if (runCatching { client.isAccountLoggedIn() }.getOrDefault(false)) {
+      runCatching {
+        val playerJson = client.postJson(
+          "/player",
+          payload,
+          client = InnerTubeClient.Client.MWEB,
+        )
+        val hasVd = playerJson["videoDetails"] != null
+        runCatching {
+          val vd = playerJson["videoDetails"]?.jsonObject
+          Log.i(
+            "YoutubeDetail",
+            "getVideoDetail MWEB loggedIn videoId=$videoId videoDetails=$hasVd " +
+              "descLen=${vd?.get("shortDescription")?.jsonPrimitive?.contentOrNull?.length ?: 0}",
+          )
+        }
+        YoutubeParsers.parseVideoDetail(playerJson)
+      }.onFailure {
+        Log.w("YoutubeDetail", "getVideoDetail MWEB failed videoId=$videoId: ${it::class.simpleName}: ${it.message}")
+      }.getOrNull()
+    } else null
+    // B:VISIONOS /player(匿名/登录兜底;MWEB 失败或无 videoDetails 时)。
+    val visionOsDetail = mwebDetail ?: runCatching {
       val playerJson = client.postJson(
         "/player",
         payload,
