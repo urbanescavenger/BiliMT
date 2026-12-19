@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1-alpha.4](#v401-alpha4)
 - [v4.0.1-alpha.3](#v401-alpha3)
 - [v4.0.1-alpha.2](#v401-alpha2)
 - [v4.0.1-alpha.1](#v401-alpha1)
@@ -442,6 +443,25 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.1-alpha.4
+
+**YouTube 登录线打通（VISIONOS 登录态取流）+ debug 更新下载竞态修复（P11-368 ~ P11-371）**
+
+### YouTube 登录态 VISIONOS 打通
+
+- **登录 cookie 立即落盘（P11-368）**：检测到 `LOGIN_INFO` + `SAPISID` 后立刻保存到 `YoutubeAccountStore`（不再等 watch 页截 pot 或超时）；按返回键/`onDestroy` 兜底保存，避免用户截 pot 前退出导致登录态丢失。
+- **GAPIS 去掉 `X-Origin`（P11-369）**：登录态 VISIONOS `/player` 打 `googleapis.com` 带 `X-Origin` 会返回 HTTP 400；现仅 `www.youtube.com` base 带 `X-Origin`，GAPIS 只带 `Authorization`。
+- **登录态 visitorData 用长 proto（P11-370）**：WebView 登录 cookie 的 `VISITOR_INFO1_LIVE` 是 11 位短 ID（如 `xp6...`），不能当 visitorData proto 使用（短串会让 `/player` 返回 200 但 747B 错误包无流）；现在只接受 `Cg` 开头的长 proto，否则回退 `sw.js_data` 真实 visitorData，并把账号 cookie 的 `VISITOR_INFO1_LIVE` 替换为长 proto 以配对会话。
+- **真机验证（dev.r2440，`logs_live_20261219_181731.log`）**：`postJson /player client=VISION_OS ... account=logged` → `resolve ok: 360p` → `direct playback ready: arm=VISIONOS`，640x360 vp9 正常起播；无 400/747B/`LOGIN_REQUIRED`，登录态跨升级保持。
+- 匿名 VISIONOS 主链继续保留；登录态为「有登录优先登录、无登录匿名降级」。SABR / NewPipe 兜底链路暂未注入账号 cookie。
+
+### debug 更新下载竞态修复（P11-371）
+
+- **根因**：debug release 固定 asset `BiliMT-debug.apk` 每次 CI push 原地覆盖，下载 rN 途中 rN+1 编译完成导致 asset 被替换/大小错位；另外清缓存只清 `cacheDir`，`filesDir/updates` 旧包与更新状态未重置。
+- **CI**：debug release 新增版本化 asset `BiliMT-dev.rN.apk`（保留最近 3 个）+ 保留固定 `BiliMT-debug.apk`；上传顺序改为「版本化 asset → 固定 asset → 最后改 release notes」，消除 notes 已指向新版本但 asset 尚未上传的窗口。
+- **客户端**：`checkDebugLatest` 优先选文件名含 `versionName` 的版本化 asset；`UpdateManager` 补 `BiliMT:Update` 状态日志、`downloadedFile` 尺寸不符时回落 Available、清缓存后重置状态；`AppCacheManager` 清缓存同时清 `filesDir/updates` 并计入缓存大小；`UpdateDownloader` 缓存命中打日志。
+- 云编译 run `50474602243` 通过；更新下载/清缓存行为待真机验证。
 
 ## v4.0.1-alpha.3
 
