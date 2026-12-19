@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
  * 仅用于可选兜底；退出登录由设置页调用 clearYoutubeAccount 清 WebView cookie。
  */
 class YoutubeLoginActivity : ComponentActivity() {
-  private val tag = "BiliMT:YoutubeLogin"
+  private val logTag = "BiliMT:YoutubeLogin"
   // 与 PipePipe YouTubeLoginWebViewActivity 一致：旧版 Android 移动 Chrome UA，
   // 避免用常见 Pixel 7/Chrome126 模拟 UA 被 Google 登录页判为机器人（疑似表现为「密码错误」）。
   private val loginUserAgent =
@@ -57,7 +57,7 @@ class YoutubeLoginActivity : ComponentActivity() {
       if (!loggedIn && YoutubeAuth.isAuthenticatedCookie(cookies)) {
         loggedIn = true
         latestCookies = cookies
-        Log.i(tag, "login cookie detected; loading watch page for pot")
+        Log.i(logTag, "login cookie detected; loading watch page for pot")
         Toast.makeText(this@YoutubeLoginActivity, R.string.youtube_login_fetching_token, Toast.LENGTH_SHORT).show()
         // 登录成功后载入一个短视频页：WebView 播放器会请求 googlevideo，顺带截 pot（PO token）。
         webView.loadUrl("https://www.youtube.com/watch?v=09839DpTctU")
@@ -86,12 +86,12 @@ class YoutubeLoginActivity : ComponentActivity() {
       webViewClient = object : WebViewClient() {
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
           super.onPageStarted(view, url, favicon)
-          Log.i(tag, "pageStarted ${safeUrl(url)}")
+          Log.i(logTag, "pageStarted ${safeUrl(url)}")
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           super.onPageFinished(view, url)
-          Log.i(tag, "pageFinished ${safeUrl(url)} loggedIn=$loggedIn")
+          Log.i(logTag, "pageFinished ${safeUrl(url)} loggedIn=$loggedIn")
         }
 
         override fun onReceivedError(
@@ -101,7 +101,7 @@ class YoutubeLoginActivity : ComponentActivity() {
         ) {
           super.onReceivedError(view, request, error)
           if (request?.isForMainFrame == true) {
-            Log.w(tag, "mainFrameError ${safeUrl(request.url?.toString())} code=${error?.errorCode}")
+            Log.w(logTag, "mainFrameError ${safeUrl(request.url?.toString())} code=${error?.errorCode}")
           }
         }
 
