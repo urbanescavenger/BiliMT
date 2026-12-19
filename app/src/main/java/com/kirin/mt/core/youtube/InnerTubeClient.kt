@@ -130,6 +130,7 @@ class InnerTubeClient(
       Log.i(
         Tag,
         "postJson $endpoint client=$client viaWebView=$viaWebView " +
+          "account=${if (account != null) "logged" else "anon"} " +
           "poTokenArg=${if (poToken.isNullOrBlank()) "null" else "${poToken.length}B"} " +
           "bodySID=${if (sid == null) "ABSENT" else "present"} " +
           "bodySIDToken=${if (sidToken.isNullOrBlank()) "EMPTY" else "${sidToken.length}B"} " +

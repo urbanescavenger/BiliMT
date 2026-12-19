@@ -22,6 +22,9 @@ import androidx.lifecycle.lifecycleScope
 import com.kirin.mt.BiliTvApplication
 import com.kirin.mt.R
 import com.kirin.mt.core.youtube.YoutubeAuth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -57,11 +60,13 @@ class YoutubeLoginActivity : ComponentActivity() {
       if (!loggedIn && YoutubeAuth.isAuthenticatedCookie(cookies)) {
         loggedIn = true
         latestCookies = cookies
-        Log.i(logTag, "login cookie detected; loading watch page for pot")
+        Log.i(logTag, "login cookie detected; saving cookies immediately, loading watch page for pot")
         Toast.makeText(this@YoutubeLoginActivity, R.string.youtube_login_fetching_token, Toast.LENGTH_SHORT).show()
-        // 登录成功后载入一个短视频页：WebView 播放器会请求 googlevideo，顺带截 pot（PO token）。
-        webView.loadUrl("https://www.youtube.com/watch?v=09839DpTctU")
-        mainHandler.postDelayed(finishTimeout, 20_000L)
+        // 先立刻落盘登录 cookie：避免用户在截 pot 完成前返回导致登录态丢失。
+        persistCookiesNow(cookies)
+        // 登录成功后载入一个 watch 页：WebView 播放器会请求 googlevideo，顺带截 pot（PO token）。
+        webView.loadUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        mainHandler.postDelayed(finishTimeout, 12_000L)
       }
       mainHandler.postDelayed(this, 1_000L)
     }
@@ -132,7 +137,10 @@ class YoutubeLoginActivity : ComponentActivity() {
 
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
-        if (webView.canGoBack()) {
+        if (loggedIn && !finished) {
+          // 已登录：返回也保存登录态并结束，而不是丢弃 cookie。
+          finishAndSave()
+        } else if (webView.canGoBack() && !loggedIn) {
           webView.goBack()
         } else {
           finish()
@@ -141,12 +149,27 @@ class YoutubeLoginActivity : ComponentActivity() {
     })
   }
 
-  private fun finishAndSave() {
-    if (finished) return
+  /** 检测到登录立即保存 cookie（poToken 为空），后续截到 pot 再覆盖保存。 */
+  private fun persistCookiesNow(cookies: String) {
+    val appContainer = (application as BiliTvApplication).appContainer
+    val token = poToken
+    lifecycleScope.launch {
+      appContainer.youtubeAccountStore.save(cookies, token)
+      runCatching { CookieManager.getInstance().flush() }
+      Log.i(logTag, "account cookie saved len=${cookies.length} poToken=${!token.isNullOrBlank()}")
+    }
+  }
+
+  private fun currentAuthCookies(): String? {
     val freshCookies = runCatching {
       CookieManager.getInstance().getCookie("https://www.youtube.com")
     }.getOrNull()
-    val cookies = freshCookies?.takeIf { YoutubeAuth.isAuthenticatedCookie(it) } ?: latestCookies
+    return freshCookies?.takeIf { YoutubeAuth.isAuthenticatedCookie(it) } ?: latestCookies
+  }
+
+  private fun finishAndSave() {
+    if (finished) return
+    val cookies = currentAuthCookies()
     if (!YoutubeAuth.isAuthenticatedCookie(cookies)) {
       finished = true
       Toast.makeText(this, R.string.youtube_login_failed, Toast.LENGTH_SHORT).show()
@@ -156,9 +179,11 @@ class YoutubeLoginActivity : ComponentActivity() {
     finished = true
     mainHandler.removeCallbacksAndMessages(null)
     val appContainer = (application as BiliTvApplication).appContainer
+    val token = poToken
     lifecycleScope.launch {
-      appContainer.youtubeAccountStore.save(cookies, poToken)
+      appContainer.youtubeAccountStore.save(cookies, token)
       runCatching { CookieManager.getInstance().flush() }
+      Log.i(logTag, "account saved len=${cookies.length} poToken=${!token.isNullOrBlank()}")
       setResult(RESULT_OK)
       finish()
     }
@@ -166,6 +191,19 @@ class YoutubeLoginActivity : ComponentActivity() {
 
   override fun onDestroy() {
     mainHandler.removeCallbacksAndMessages(null)
+    // 兜底：已检测登录但未走 finishAndSave（例如异常/系统收回），也要把 cookie 落盘。
+    if (loggedIn && !finished) {
+      val cookies = currentAuthCookies()
+      if (YoutubeAuth.isAuthenticatedCookie(cookies)) {
+        val appContainer = (application as? BiliTvApplication)?.appContainer
+        val token = poToken
+        if (appContainer != null) {
+          CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { appContainer.youtubeAccountStore.save(cookies, token) }
+          }
+        }
+      }
+    }
     runCatching {
       if (this::webView.isInitialized) {
         webView.stopLoading()
