@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1](#v401)
 - [v4.0.1-alpha.5](#v401-alpha5)
 - [v4.0.1-alpha.4](#v401-alpha4)
 - [v4.0.1-alpha.3](#v401-alpha3)
@@ -442,6 +443,36 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.1
+
+**稳定版：YouTube 登录线打通 + 新增「Pipe 优先」播放路径（PipePipe 成熟登录链 + yt-dlp/ejs 0.9.0 solver）+ 下载/更新/备份修复。**
+本版整合 v4.0.1-alpha.1 ~ alpha.5，逐版本条目见下方 alpha 节。
+
+### 主线一：YouTube 登录与播放（alpha.3 ~ alpha.5）
+
+- **WebView 账号登录（alpha.3）**：TV/移动设置新增 YouTube 账号登录开关；WebView 登录检测 `LOGIN_INFO` + `SAPISID` 后立即可持久化；WebDAV 备份/还原新增「YouTube 账号」项（`bilitv/youtube_session.json`）。
+- **账号请求注入（alpha.3）**：InnerTube 请求带账号 `Cookie + Authorization(SAPISIDHASH/1P/3P) + X-Origin`；GAPIS 去 `X-Origin` 避免 400；登录态 visitorData 使用长 proto 并替换短 `VISITOR_INFO1_LIVE`（P11-369/370）。
+- **登录态优先 VISIONOS 直链（alpha.4）**：已登录时不再被默认「NewPipe 优先」跳过 VISIONOS 直链；WEB / harvest 通路补账号 Cookie/Authorization（P11-372~374）。
+- **新增「Pipe 优先」播放路径（alpha.5，P11-377）**：
+  - 设置 → 播放优先级新增「Pipe 优先」，完全复用 PipePipe 成熟登录方案。
+  - 新增 `Client.MWEB`（iPad Safari UA、`clientName=MWEB`、`X-YouTube-Client-Name: 2`、`DNT: 1`）与 MWEB SABR `ClientInfo`；登录态带 `Cookie + Authorization + X-Origin`。
+  - 自有 MWEB `/player` URL + 完整格式阶梯 + harvest 页面真 token + 新 solver 解 `n` + SABR 会话，不依赖材料 URL，不触发格式墙。
+  - yt-dlp/ejs solver 升级到 0.9.0（支持 `player-plasma-es6-tcl` 变体），新增 require shim 并修正 n 响应解析。
+  - 真机 dev.r2447 验证：`postJson /player client=MWEB ... account=logged` → `playable=OK`；`solver: ok challenges=1 nChanged=true`；`playerState=3(READY)`，480p 起播自动升档至 1440p / 2160p，全程无 `LOGIN_REQUIRED` / 格式墙。
+
+### 主线二：下载 / WebDAV / 更新（alpha.1 / alpha.2 / alpha.4）
+
+- **YouTube 下载解析修复（alpha.1，P11-360~362）**：`resolveForDownload` 优先复用 VISIONOS 直链，失败落 NewPipe `getInfo`；App 重启后台强制刷新 TVBox 配置与 IPTV 频道列表（忽略 TTL / 进程内缓存）。
+- **WebDAV 优化（alpha.2，P11-363/364）**：WebDAV 强制直连绕过系统代理；日志上传前 gzip 压缩。
+- **debug 更新下载竞态修复（alpha.4，P11-371）**：debug release 增加版本化 asset `BiliMT-dev.rN.apk` + 固定 asset；`UpdateManager` 按版本名选 asset、尺寸校验与状态日志；清缓存同时清 `filesDir/updates` 并重置更新状态。
+
+### 验证
+
+- 云编译：alpha.5 代码 run `50509691467`（`7ed37161`）通过；alpha.4 run `50497928883`、alpha.3 run `50464882430` 等均通过。
+- 真机：dev.r2447（Pipe 优先）日志 `logs_live_20261220_002203.log.gz` 验证端到端成功起播 2160p。
 
 ---
 

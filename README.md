@@ -143,6 +143,13 @@ BiliMT 内置红果短剧源，移动端与 TV 共用：
 
 ## 版本更新
 
+### v4.0.1
+
+稳定版：YouTube 登录线打通（WebView 登录 + cookie 请求注入 + 备份还原），新增「Pipe 优先」播放路径
+（完全复用 PipePipe 成熟登录链：MWEB 客户端 + 账号 Cookie/Authorization/X-Origin + yt-dlp/ejs 0.9.0 solver +
+自有 `/player` URL 全阶梯 SABR，受限出口真机验证 480p→2160p 正常起播），harvest/WEB 登录态补全，
+debug 更新下载竞态修复，WebDAV 备份新增 YouTube 账号，日志 gzip，WebDAV 直连。整合 v4.0.1-alpha.1~5。
+
 ### v4.0.0
 
 稳定版：红果短剧 App 端集成（`:hongguo-core` 流式播放/搜索/推荐/评论/弹幕/历史），YouTube 解析与身份修复
