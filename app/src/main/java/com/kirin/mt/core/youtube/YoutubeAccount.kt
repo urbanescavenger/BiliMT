@@ -117,17 +117,26 @@ object YoutubeAuth {
     }
   }
 
-  /** 写入 WebView CookieManager，还原备份后让 WebView 会话也同步登录态。 */
-  suspend fun writeCookiesToWebView(cookie: String?) = withContext(Dispatchers.Main) {
-    if (cookie.isNullOrBlank()) return@withContext
+  /**
+   * 把 `a=b; c=d` 形式的 Cookie 头逐条写入 WebView CookieManager。
+   * WebView 的 fetch 不能显式带 Cookie 头（forbidden header），必须落到原生 cookie store 才会随请求发送。
+   */
+  fun applyCookieHeaderToWebView(cookieHeader: String?) {
+    if (cookieHeader.isNullOrBlank()) return
     runCatching {
       val cm = CookieManager.getInstance()
       cm.setAcceptCookie(true)
-      parseCookies(cookie).forEach { (name, value) ->
-        cm.setCookie("https://www.youtube.com", "$name=$value; Domain=.youtube.com; Path=/")
+      parseCookies(cookieHeader).forEach { (name, value) ->
+        val secure = if (name.startsWith("__Secure-")) "; Secure" else ""
+        cm.setCookie("https://www.youtube.com", "$name=$value; Domain=.youtube.com; Path=/$secure")
       }
       cm.flush()
     }
+  }
+
+  /** 写入 WebView CookieManager，还原备份后让 WebView 会话也同步登录态。 */
+  suspend fun writeCookiesToWebView(cookie: String?) = withContext(Dispatchers.Main) {
+    applyCookieHeaderToWebView(cookie)
   }
 }
 

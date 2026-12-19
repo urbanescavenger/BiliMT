@@ -3,7 +3,6 @@ package com.kirin.mt.core.youtube
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
-import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -156,10 +155,7 @@ class YoutubeJsExecutor(context: Context) {
     // 改为写入 WebView CookieManager,让原生网络栈自动携带(对齐 FreeTube 主 WebView 的真实浏览器 cookie)。
     val cookie = headers["Cookie"]
     if (!cookie.isNullOrBlank()) {
-      runCatching {
-        CookieManager.getInstance().setCookie("https://www.youtube.com", cookie)
-        CookieManager.getInstance().flush()
-      }.onFailure { Log.w(Tag, "setCookie failed: ${it.message}") }
+      YoutubeAuth.applyCookieHeaderToWebView(cookie)
     }
     val fetchHeaders = headers - "Cookie"
     eval("window.__webViewResp = null")

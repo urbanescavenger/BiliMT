@@ -163,6 +163,9 @@ class YoutubeBrowserSession(context: Context) {
     method: String = "POST",
     headers: Map<String, String> = emptyMap(),
     body: String? = null,
+    // 已登录时由 postJson 传入账号 Cookie：fetch 的 Cookie 是 forbidden header，必须写进
+    // CookieManager 的原生 cookie store，WebView 网络栈才会自动携带登录态。
+    syncCookies: Boolean = false,
   ): String = withContext(Dispatchers.Main) {
     ensureLoaded()
     // alpha.89:fetch 必须从 https://www.youtube.com 同源页发(InnerTubeBase=www.youtube.com/youtubei)。
@@ -173,8 +176,14 @@ class YoutubeBrowserSession(context: Context) {
       Log.w(Tag, "fetchViaWebView: not on youtube.com (url=$curUrl) → refuse fetch (would CORS-fail) → caller falls back to OkHttp")
       throw YoutubeApiException(0, "", "browser session not on youtube.com (url=$curUrl); fetch would CORS-fail")
     }
-    // Cookie 是 fetch 的 forbidden header,浏览器静默忽略 → 真实页面的 cookie 由原生网络栈自动携带
-    // (对齐 FreeTubeAndroid 主 WebView 的真实浏览器 cookie)。显式 Cookie 头剥掉。
+    // 匿名请求保持原有行为：Cookie 是 fetch 的 forbidden header,浏览器静默忽略 → 真实页面的
+    // cookie 由原生网络栈自动携带(对齐 FreeTubeAndroid 主 WebView 的真实浏览器 cookie)。
+    // 已登录账号请求：先把账号 Cookie（含与 visitorData 配对的长 VISITOR_INFO1_LIVE）注入
+    // CookieManager，再剥掉显式 Cookie 头。
+    val cookie = headers["Cookie"]
+    if (syncCookies && !cookie.isNullOrBlank()) {
+      YoutubeAuth.applyCookieHeaderToWebView(cookie)
+    }
     val fetchHeaders = headers - "Cookie"
     eval("window.__webViewResp = null")
     eval(buildFetchScript(url, method, fetchHeaders, body))
