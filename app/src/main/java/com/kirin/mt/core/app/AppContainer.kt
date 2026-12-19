@@ -430,8 +430,8 @@ class AppContainer(context: Context) {
   fun startYoutubeHarvestPrewarm() {
     applicationScope.launch {
       val priority = runCatching { appSettingsStore.settings.first().youtubeDeliveryPriority }.getOrNull()
-      if (priority != YoutubeDeliveryPriority.WebSabr) {
-        Log.i(LogTag, "youtube harvest prewarm skipped (priority=$priority,只有 WEB-SABR 优先档在关键路径上)")
+      if (priority != YoutubeDeliveryPriority.WebSabr && priority != YoutubeDeliveryPriority.Pipe) {
+        Log.i(LogTag, "youtube harvest prewarm skipped (priority=$priority,只有 WEB-SABR/Pipe 优先档在关键路径上)")
         return@launch
       }
       // P11-254:不再「进程启动 8s 就跑」——等 UI 真的上屏、启动那波首屏请求落地,再挑一个用户没在动

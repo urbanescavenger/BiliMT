@@ -179,6 +179,10 @@ class YoutubePlaybackResolver(
     val deliveryPriority = appSettingsStore?.settings?.first()?.youtubeDeliveryPriority ?: YoutubeDeliveryPriority.Sabr
     val dashFirst = deliveryPriority == YoutubeDeliveryPriority.Dash
     val webSabrFirst = deliveryPriority == YoutubeDeliveryPriority.WebSabr
+    // P11-377: Pipe 路径=登录态 MWEB /player + yt-dlp/ejs 0.9.0 solver + 自己的 /player URL SABR
+    // （完全走 PipePipe 成熟链，不复用 harvest 材料 URL）。单独一档便于验证，成功后吸收进默认链。
+    val pipeFirst = deliveryPriority == YoutubeDeliveryPriority.Pipe
+    val webSabrPathFirst = webSabrFirst || pipeFirst
 
     // ── P11-342:visionOS 直链档(播放优先级第 4 档)——选中时**最优先**直通 ──
     // GAPIS base + visionOS UA 匿名签名直链,免 PO token/WebView/n 解密(RAK 实测普通+attestation
@@ -190,6 +194,8 @@ class YoutubePlaybackResolver(
       youtubeAccountStore?.account?.first()?.isLoggedIn == true
     }.getOrDefault(false)
     val directArm = when {
+      // P11-377: Pipe 路径直通 MWEB 登录链，不再先打 VISIONOS 浪费一次 LOGIN_REQUIRED。
+      pipeFirst -> null
       // 有登录态时优先用 VISIONOS 直链走登录身份播放(即使用户保持默认「NewPipe 优先」)；
       // 直链失败仍会落下面所选优先级的现有链。
       accountLoggedIn -> {
@@ -318,7 +324,7 @@ class YoutubePlaybackResolver(
       replayHarvestCapture(staleWebCapture)
     }
 
-    val webSabrInPlay = webSabrFirst ||
+    val webSabrInPlay = webSabrPathFirst ||
       SabrStreamRegistry.reloadCount(videoId) > 0 ||
       SabrStreamRegistry.isDashFallbackFailed(videoId)
     // P11-145:token 三臂(P11-144 的「材料派/自造派」二臂已被 r2030 判读 —— 材料 URL 会话即使 token
@@ -346,6 +352,9 @@ class YoutubePlaybackResolver(
     // null → 会话回落自铸 token ⇒ 行为与臂 A 相同。**没有任何一条分支会让可播性变差。**
     val webSabrTokenArm: Int = when {
       !webSabrInPlay -> 0
+      // P11-377: Pipe 路径 = 臂 B（自己的 MWEB /player URL + 完整格式阶梯 + harvest 页面真 token +
+      // 新 EJS solver 解 n）——对齐 PipePipe 的 /player + decoder 流程，避开材料 URL 的格式墙。
+      pipeFirst -> 1
       // P11-375: 登录态 WEB 走臂 D——直接用 harvest WebView（已带账号登录态）捕获的完整材料
       // （URL 已由浏览器 WASM transform 过 n，另含页面真 token/ustreamerConfig/cpn/leading bytes），
       // 跳过本机 n-decrypt solver，取流走已验证的 SABR 材料会话。
@@ -380,7 +389,7 @@ class YoutubePlaybackResolver(
     // P11-126:先看剩余预算够不够——不够就不进 harvest(它最长会烧 40s+30s),直接落 NewPipe。
     // 真机 09-19:harvest 冷启把 30s 预算吃光,整条 launch 被取消,连兜底会话也白建;这条早退
     // 至少保证「兜底能落地、用户不必白等」。
-    val webSabrFirstBudgetShort = webSabrFirst && poToken != null && remainingMs() < MinWebSabrFirstBudgetMs
+    val webSabrFirstBudgetShort = webSabrPathFirst && poToken != null && remainingMs() < MinWebSabrFirstBudgetMs
     if (webSabrFirstBudgetShort) {
       Log.w(
         Tag,
@@ -402,8 +411,8 @@ class YoutubePlaybackResolver(
     // P11-150:轮换放行只在**实验打开**时成立。默认关时 armRotationOpen 恒 false ⇒
     // 判死标记**完全生效**(WEB-SABR 失败一次即永久让位主链 = P11-138 的产品语义,用户几秒内能看)。
     val armRotationOpen = WEB_SABR_ARM_EXPERIMENT && armsTried < 4
-    val webSabrFirstBlocked = webSabrFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && !armRotationOpen
-    if (webSabrFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && armRotationOpen) {
+    val webSabrFirstBlocked = webSabrPathFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && !armRotationOpen
+    if (webSabrPathFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && armRotationOpen) {
       Log.w(
         Tag,
         "WEB-SABR 优先:该视频已判死,但**四臂实验未试满**($armsTried/4)→ 继续轮换" +
@@ -417,9 +426,15 @@ class YoutubePlaybackResolver(
           "落 NewPipe 主链(pot-less SABR 实测可播)",
       )
     }
-    if (webSabrFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
+    if (webSabrPathFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
+      val modeLabel = if (pipeFirst) "Pipe(MWEB)" else "WEB-SABR"
+      Log.i(Tag, "$modeLabel 优先: pipeFirst=$pipeFirst webSabrFirst=$webSabrFirst arm=${armLabelOf(webSabrTokenArm)}")
       val webSabr = runCatchingCancellable {
-        buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
+        buildWebSabrFallback(
+          videoId, webSabrPoToken, signatureTimestamp, request,
+          youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm,
+          useMweb = pipeFirst,
+        )
       }.onFailure {
         // P11-125:这条链整条包 runCatching——不落证就等于「失败且不知道为什么」。
         Log.w(Tag, "WEB-SABR(优先)链异常: ${it::class.simpleName}: ${it.message}", it)
@@ -427,13 +442,13 @@ class YoutubePlaybackResolver(
       if (webSabr != null) {
         SabrStreamRegistry.clearWebSabrFailed(videoId)
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
-        Log.i(Tag, "WEB-SABR 优先(用户设置) → playback ready: videoId=$videoId sid=${webSabr.second} → sabr:// DASH")
+        Log.i(Tag, "$modeLabel 优先(用户设置) → playback ready: videoId=$videoId sid=${webSabr.second} → sabr:// DASH")
         return@withContext webSabr.first
       }
       SabrStreamRegistry.markWebSabrFailed(videoId)
       Log.w(
         Tag,
-        "WEB-SABR 臂${armLabelOf(webSabrTokenArm)} 本轮失败 → 落 NewPipe 主链(SABR→DASH 兜底)" +
+        "$modeLabel 臂${armLabelOf(webSabrTokenArm)} 本轮失败 → 落 NewPipe 主链(SABR→DASH 兜底)" +
           "(四臂进度 ${SabrStreamRegistry.webSabrArmsTried(videoId)}/4;P11-149 汇总行)",
       )
     }
@@ -530,7 +545,11 @@ class YoutubePlaybackResolver(
             (SabrStreamRegistry.reloadCount(videoId) > 0 && poToken != null))
       if (webSabrDue) {
         val webSabr = runCatchingCancellable {
-          buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
+          buildWebSabrFallback(
+            videoId, webSabrPoToken, signatureTimestamp, request,
+            youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm,
+            useMweb = pipeFirst,
+          )
         }.onFailure {
           // P11-125:同上——兜底段失败也必须留证。
           Log.w(Tag, "WEB-SABR(兜底)链异常: ${it::class.simpleName}: ${it.message}", it)
@@ -3164,11 +3183,14 @@ class YoutubePlaybackResolver(
     deadlineMs: Long = 0L,
     /** P11-145:token 臂(0=自铸 / 1=harvest 页铸 / 2=pot-less),由 [SabrStreamRegistry.nextWebSabrTokenArm] 轮换。 */
     tokenArm: Int = 0,
+    /** P11-377: PipePipe 路径——/player 用 MWEB client（clientName=2 + MWEB UA + MWEB SABR ClientInfo）。 */
+    useMweb: Boolean = false,
   ): Pair<PlaybackInfo, String>? {
     if (poToken == null) {
       Log.w(Tag, "WEB-SABR: no poToken → abort")
       return null
     }
+    val playerClient = if (useMweb) InnerTubeClient.Client.MWEB else InnerTubeClient.Client.WEB
     // ── P11-146(历史复盘后重构):**四臂**,把「历史证明能播的基底」和「新修的 C1」一起放回轮换 ──
     // 复盘(docs/youtube-web-sabr.md §5.9.7,全部有日志):
     //   当天能播的两场 r1992(status=1 ×10 / 媒体块 35)、r2002(status=1 ×100 / 媒体块 115)
@@ -3227,14 +3249,14 @@ class YoutubePlaybackResolver(
     // 保留 `forceOkHttp=true`(单变量:它让 /player 走唯一真带 Cookie/UA 的传输,且不再经 WebView)。
     Log.i(
       Tag,
-      "WEB-SABR identity: mobile=true osName=${innerTubeClient.sabrClientInfo().osName ?: "?"} " +
+      "WEB-SABR identity: client=$playerClient mobile=${!useMweb} osName=${if (useMweb) "MWEB" else innerTubeClient.sabrClientInfo().osName ?: "?"} " +
         "visitor=${innerTubeClient.currentVisitorData().take(24)} " +
         "cookie=${innerTubeClient.currentSessionCookies().length}B " +
-        "ua=${InnerTubeClient.Client.WEB.userAgent.take(40)} forceOkHttp=true",
+        "ua=${playerClient.userAgent.take(40)} forceOkHttp=true",
     )
     val player = runCatchingCancellable {
       postPlayer(
-        videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp,
+        videoId, playerClient, poToken, signatureTimestamp,
         // P11-127:四个 override 全撤(桌面身份下线),/player 用会话默认的移动身份。
         contextOverride = null,
         cookieOverride = null,
@@ -3244,7 +3266,7 @@ class YoutubePlaybackResolver(
       )
     }.getOrNull()
     if (player == null) {
-      Log.w(Tag, "WEB-SABR: WEB /player failed → abort")
+      Log.w(Tag, "WEB-SABR: ${playerClient.name} /player failed → abort")
       return null
     }
     val status = player.obj("playabilityStatus")?.stringOrNull("status")
@@ -3417,6 +3439,9 @@ class YoutubePlaybackResolver(
     } else {
       sabrAudioTracks
     }
+    // P11-377: Pipe 路径 SABR ClientInfo 用 MWEB(clientName=2,对齐 PipePipe buildClientInfo)，
+    // 其余路径保持 WEB(clientName=1)。
+    val sessionClientInfo = if (useMweb) innerTubeClient.mwebSabrClientInfo() else innerTubeClient.sabrClientInfo()
     // P11-146:臂 D = 完整材料会话(fromSabrBytes,历史能播基底);其余三臂 = 自造会话
     // (臂 B 用 poTokenBytesOverride 直传 harvest 页 token 的原始字节,免 base64 往返;
     //  臂 C 的 poToken 为 ""(blank → ByteArray(0));臂 A 走 poToken 字符串解码)。
@@ -3424,9 +3449,9 @@ class YoutubePlaybackResolver(
       sessionMaterial.baseSabrUrl,
       sessionMaterial.poTokenBytes,
       sessionMaterial.ustreamerConfigBytes,
-      innerTubeClient.sabrClientInfo(),
+      sessionClientInfo,
       aFmt, vFmt,
-      userAgent = InnerTubeClient.Client.WEB.userAgent,
+      userAgent = playerClient.userAgent,
       // SABR POST 不带 HTTP Cookie/X-Goog-Visitor-Id(P11-107 HAR 实锤,FreeTube 同款)。
       cookieHeader = "",
       visitorData = "",
@@ -3445,9 +3470,9 @@ class YoutubePlaybackResolver(
       // 把 content-bound(videoId 绑定)token 放进 sabrData,`SabrSchemePlugin` 再
       // `base64ToU8(sabrData.poToken)` 进 streamerContext.poToken。
       sabrUrl, poToken, sd.ustreamerCfgB64,
-      innerTubeClient.sabrClientInfo(),
+      sessionClientInfo,
       aFmt, vFmt,
-      userAgent = InnerTubeClient.Client.WEB.userAgent,
+      userAgent = playerClient.userAgent,
       // P11-107(HAR 实锤):FreeTube 的 SABR POST **不带 HTTP Cookie/X-Goog-Visitor-Id**——身份全在
       // protobuf body(playbackCookie/poToken/streamerContext),HTTP 层只有桌面 UA + Origin/Referer。
       // P11-101/r1924 时代"补 cookie/visitor"是旧 token 链(create 挑战+PoTokenWebView)时代的结论,

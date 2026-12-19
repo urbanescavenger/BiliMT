@@ -26,7 +26,9 @@ enum class YoutubeDeliveryPriority(val key: String, val label: String) {
   Sabr("sabr", "NewPipe 优先"),
   Dash("dash", "DASH 优先"),
   WebSabr("websabr", "FreeTube 优先"),
-  VisionOsDirect("visionos", "visionOS 直链优先");
+  VisionOsDirect("visionos", "visionOS 直链优先"),
+  // P11-377: PipePipe 路径——登录态 MWEB /player + yt-dlp/ejs 0.9.0 solver + SABR（完全复用成熟方案）。
+  Pipe("pipe", "Pipe 优先");
 
   companion object {
     /** 按 DataStore 存的 [key] 解码;null/未知回 [Sabr](对齐 [YoutubeDefaultQuality.fromKey] 模式)。 */

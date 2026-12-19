@@ -1,17 +1,15 @@
-/* P11-101:WebView 内 YouTube s/n decipher 驱动。
- * 依赖加载顺序(Kotlin 侧依次 eval):meriyah.min.js(UMD→window.meriyah)
- *   → astring.min.js(UMD→window.astring)→ yt.solver.core.js(var jsc,来自 yt-dlp
- *   yt.solver.core.js,Unlicense,自动生成自 https://github.com/yt-dlp/ejs)→ 本驱动。
+/* P11-101 / P11-377:WebView 内 YouTube s/n decipher 驱动。
+ * 依赖加载顺序(Kotlin 侧依次 eval):yt.solver.lib.min.js → yt_solver_require.js
+ *   → yt.solver.core.min.js → 本驱动。
+ * 资产来自 yt-dlp/ejs 0.9.0 官方 release(Unlicense，含 tcl/plasma player 变体支持)；
+ * 新版 core 是 CommonJS 风格导出({ default: main })，并需要 require('meriyah'/'astring')。
  * 协议:__ytSolveRun(url, n[], sig[]) 内部 fetch base.js(同源 www.youtube.com)→
- *   jsc({type:'player',player,requests}) → __ytSolveResult(Kotlin 轮询)。
- * solver 机制:AST 结构匹配 IIFE 内的 URL 类构造函数(含 'alr','yes' 调用标记)→
- *   实例化 URL 对象 → url.set("n", n) / 传入 sig → **调用原型自有方法触发 transform**
- *   → 读回 url.get("n")/url.get("s")。不依赖 player hash→nClass 配置(alpha.32 证伪的
- *   旧 URL 类法的两个缺陷:config 覆盖 + 缺 transform 触发,均由 solver 修复)。 */
+ *   jsc({type:'player',player,requests}) → __ytSolveResult(Kotlin 轮询)。 */
 window.__ytSolveResult = null;
 window.__ytSolveRun = async function (playerJsUrl, nChallenges, sigChallenges) {
   try {
-    if (typeof jsc !== 'function') {
+    const solver = typeof jsc === 'function' ? jsc : (jsc && jsc.default);
+    if (typeof solver !== 'function') {
       window.__ytSolveResult = JSON.stringify({ type: 'error', error: 'solver core not loaded' });
       return;
     }
@@ -21,7 +19,7 @@ window.__ytSolveRun = async function (playerJsUrl, nChallenges, sigChallenges) {
       return;
     }
     const playerJs = await resp.text();
-    const out = jsc({
+    const out = solver({
       type: 'player',
       player: playerJs,
       requests: [

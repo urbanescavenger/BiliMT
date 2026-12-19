@@ -230,6 +230,10 @@ class InnerTubeClient(
       Client.VISION_OS -> requestBuilder
         .header("X-Youtube-Client-Version", "1.02")
         .header("X-Youtube-Client-Name", "95")
+      Client.MWEB -> requestBuilder
+        .header("X-Youtube-Client-Version", currentClientVersion())
+        .header("X-Youtube-Client-Name", YoutubeConstants.MwebClientNameId)
+        .header("DNT", "1")
     }
 
     httpClient.newCall(requestBuilder.build()).execute().use { response ->
@@ -490,7 +494,9 @@ class InnerTubeClient(
     ANDROID,
     TVHTML5,
     // Phase 2 取证:visionOS native 客户端(NewPipe SABR getInfo 用的 client,对齐 ofVisionOsClient)。
-    VISION_OS;
+    VISION_OS,
+    // P11-377: PipePipe 登录态默认 client(MWEB) —— X-YouTube-Client-Name=2 + iPad Safari UA。
+    MWEB;
 
     val userAgent: String
       get() = when (this) {
@@ -501,6 +507,7 @@ class InnerTubeClient(
         TVHTML5 -> YoutubeConstants.TvHtml5UserAgent
         // visionOS native UA(对齐 NewPipe getVisionOsUserAgent())。
         VISION_OS -> "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; ${YoutubeContentLocale.gl})"
+        MWEB -> YoutubeConstants.MwebUserAgent
       }
   }
 
@@ -591,6 +598,17 @@ class InnerTubeClient(
               put("osName", "visionOS")
               put("osVersion", "25.6.0.23O471")
             }
+            // P11-377: PipePipe 登录态 MWEB context(对齐 PipePipe prepareJsonPlayerBuilder：
+            // utcOffsetMinutes/timeZone/hl/gl/userAgent/clientName/clientVersion 最小集合)。
+            Client.MWEB -> {
+              put("clientName", YoutubeConstants.MwebClientName)
+              put("clientVersion", currentClientVersion())
+              put("hl", YoutubeContentLocale.hl)
+              put("gl", YoutubeContentLocale.gl)
+              put("userAgent", YoutubeConstants.MwebUserAgent)
+              put("utcOffsetMinutes", 0)
+              put("timeZone", "UTC")
+            }
           }
           put("visitorData", visitorDataOverride ?: currentVisitorData())
         },
@@ -642,6 +660,7 @@ class InnerTubeClient(
       Client.ANDROID -> "30"
       Client.TVHTML5 -> YoutubeConstants.TvHtml5ClientNameId
       Client.VISION_OS -> "95"
+      Client.MWEB -> YoutubeConstants.MwebClientNameId
     }
     val clientVersion = when (client) {
       Client.WEB -> currentClientVersion()
@@ -649,6 +668,7 @@ class InnerTubeClient(
       Client.ANDROID -> YoutubeConstants.AndroidClientVersion
       Client.TVHTML5 -> YoutubeConstants.TvHtml5ClientVersion
       Client.VISION_OS -> "1.02"
+      Client.MWEB -> currentClientVersion()
     }
     val loggedIn = authorization != null
     val headers = mutableMapOf(
@@ -744,6 +764,18 @@ class InnerTubeClient(
       timeZone = d?.timeZone,
     )
   }
+
+  /**
+   * P11-377: PipePipe MWEB 路径的 SABR StreamerContext.ClientInfo——对齐 PipePipe
+   * `YoutubeSabrRequestHelper.buildClientInfo`(clientName=2, clientVersion, en-US/US，其余留空)。
+   */
+  internal fun mwebSabrClientInfo(): com.kirin.mt.core.youtube.sabr.ClientInfoInput =
+    com.kirin.mt.core.youtube.sabr.ClientInfoInput(
+      clientName = YoutubeConstants.MwebClientNameId.toIntOrNull() ?: 2,
+      clientVersion = realSessionData?.clientVersion ?: YoutubeConstants.ClientVersion,
+      acceptLanguage = "${YoutubeContentLocale.hl}-${YoutubeContentLocale.gl}",
+      acceptRegion = YoutubeContentLocale.gl,
+    )
 
   /**
    * path C(NewPipe visionOS 取流):SABR StreamerContext 的 ClientInfo **必须用 visionOS 客户端**——
