@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.1-alpha.3](#v401-alpha3)
 - [v4.0.1-alpha.2](#v401-alpha2)
 - [v4.0.1-alpha.1](#v401-alpha1)
 - [v4.0.0](#v400)
@@ -441,6 +442,27 @@
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
 
 ---
+
+## v4.0.1-alpha.3
+
+**YouTube 账号登录（WebView）+ 登录态请求注入 + WebDAV 备份还原 YouTube 账号（P11-365 ~ P11-366）**
+
+### YouTube 账号登录（P11-365 ~ P11-366）
+
+- **入口**：TV「YouTube 设置」二级面板与移动端「YouTube 设置」分组新增「YouTube 账号登录」开关；打开后进入内置 WebView 登录，关闭即退出登录（清本地登录态 + WebView YouTube cookie）。
+- **登录流程**：移动 Chrome UA 打开 `youtube.com/signin`，轮询 CookieManager，出现 `LOGIN_INFO` + `SAPISID` 家族 cookie 判定登录成功；随后加载 watch 页，截 `googlevideo/videoplayback` 的 `pot` 参数作为 PO token。登录 UA 采用 PipePipe 同款 Android 10 Chrome/91，避免用常见 Pixel7/Chrome126 模拟 UA 被 Google 登录页判为机器人（首轮日志出现 reCAPTCHA 图片验证码打回）。
+- **请求注入**：`InnerTubeClient` 在已登录时对 `/player` 等 InnerTube 请求优先使用账号身份：带账号 `Cookie`、`Authorization: SAPISIDHASH/SAPISID1PHASH/SAPISID3PHASH`（对齐 yt-dlp/PipePipe，有 `DATASYNC_ID` 时带 `_u` 后缀）、`X-Origin`，并把 `X-Goog-Visitor-Id` 与 body context 的 visitorData 同步为账号 cookie 的 `VISITOR_INFO1_LIVE`；未登录保持原匿名链路，登录态作为匿名被 `LOGIN_REQUIRED` 拦截时的兜底/优先身份。
+- **日志**：新增 `BiliMT:YoutubeLogin` 页面跳转/主帧错误/登录 cookie 命中日志（只记 scheme+host+path，不记 query/cookie）。
+
+### WebDAV 备份还原新增「YouTube 账号」
+
+- 新增可选项 `YouTube 账号`：备份/还原 `bilitv/youtube_session.json`（登录 cookie + PO token），还原后写回 `YoutubeAccountStore` 并同步 WebView cookie；TV/移动选择弹窗均加入，默认不勾选（与 B站账号同为敏感登录态）。
+- 6 个 locale 文案补齐。
+
+### 判读与验证
+
+- 2026-12-19 上午匿名客户端全量 `LOGIN_REQUIRED` 窗口：TK/RAK 强制 IPv4 实测 VISIONOS/WEB/ANDROID/NewPipe 全挂，13:28 同节点同匿名流程恢复（媒体 Range GET 206）；判为 YouTube 临时灰度窗口，详见 `docs/youtube-anonymous-client-probe.md §10`。
+- 云编译 run `50464882430` 通过；真机 dev.r2434 日志（`logs_live_20261219_164158.log`）：16:39:54 `login cookie detected`，随后 16:41 VISIONOS direct `resolve ok: 480p` 起播成功。
 
 ## v4.0.1-alpha.2
 
