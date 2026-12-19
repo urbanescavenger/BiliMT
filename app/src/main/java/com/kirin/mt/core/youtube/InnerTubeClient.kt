@@ -178,7 +178,11 @@ class InnerTubeClient(
     val accountAuth = account?.let { YoutubeAuth.authorizationHeader(it.cookie) }.orEmpty()
     if (account != null && accountAuth.isNotEmpty()) {
       requestBuilder.header("Authorization", accountAuth)
-      requestBuilder.header("X-Origin", YoutubeConstants.Referer)
+      // GAPIS(googleapis.com) 带 X-Origin 会直接返回 HTTP 400(2026-12-19 TK 实测:
+      // xorigin -> 400、不带 -> 200;仅 www.youtube.com base 才加 X-Origin)。
+      if (!useGapis) {
+        requestBuilder.header("X-Origin", YoutubeConstants.Referer)
+      }
     }
     val loggedInFlag = if (account != null) "true" else "false"
     when (client) {
@@ -276,9 +280,9 @@ class InnerTubeClient(
       .header("X-Goog-Visitor-Id", accountVisitor ?: currentVisitorData())
     if (account != null) {
       requestBuilder.header("Cookie", account.cookie.orEmpty())
+      // GAPIS base 不能带 X-Origin(TK 实测 HTTP 400),只带 Authorization。
       YoutubeAuth.authorizationHeader(account.cookie)?.let {
         requestBuilder.header("Authorization", it)
-        requestBuilder.header("X-Origin", YoutubeConstants.Referer)
       }
     }
     val request = requestBuilder.build()
