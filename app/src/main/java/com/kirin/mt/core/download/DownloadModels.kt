@@ -87,6 +87,8 @@ data class ResolvedPart(
   val initRange: String?,
   /** DASH 媒体段起始偏移(indexRange 首值);progressive 为 0。 */
   val mediaStartOffset: Long,
+  /** 预估总字节数(SABR 无 Content-Length 时用于进度条;<=0 表示未知)。 */
+  val estimatedSize: Long = -1L,
 )
 
 /** 一个视频的下载解析结果(直链 + 各分件)。 */

@@ -2394,7 +2394,18 @@ class YoutubePlaybackResolver(
       Log.w(Tag, "resolveForDownload: VISIONOS direct 异常: ${it::class.simpleName}: ${it.message}", it)
     }.getOrNull()
     if (direct != null) return direct
-    Log.w(Tag, "resolveForDownload: VISIONOS direct 未产出 → 落 NewPipe getInfo 兜底")
+    // P11-378:登录态优先走 PipePipe 同款 MWEB SABR 下载(受限出口 VISIONOS/NewPipe 均可能被 bot 闸拦)。
+    if (runCatching { youtubeAccountStore?.account?.first()?.isLoggedIn == true }.getOrDefault(false)) {
+      val pipe = runCatchingCancellable {
+        resolveDownloadFromPipeSabr(request, maxHeight, audioOnly)
+      }.onFailure {
+        Log.w(Tag, "resolveForDownload: Pipe MWEB SABR 异常: ${it::class.simpleName}: ${it.message}", it)
+      }.getOrNull()
+      if (pipe != null) return pipe
+      Log.w(Tag, "resolveForDownload: Pipe MWEB SABR 未产出 → 落 NewPipe getInfo 兜底")
+    } else {
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 未产出 → 落 NewPipe getInfo 兜底")
+    }
     val info = runCatchingCancellable { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         // 只打 message 会漏(某些异常 message 为 null,曾被误报成「无直链」)——带上异常类 + 首个堆栈帧。
@@ -2519,6 +2530,97 @@ class YoutubePlaybackResolver(
         mediaStartOffset = audio.indexStart.toLong(),
       ),
       headers = headers,
+    )
+  }
+
+  /**
+   * P11-378:登录态 Pipe/MWEB SABR 下载解析——复用播放的 [buildWebSabrFallback](useMweb=true, 臂B),
+   * 返回 `sabr://youtube/<sid>?...` 分件 URL;真正的段拉取由 [com.kirin.mt.core.download.DownloadEngine]
+   * 用 [com.kirin.mt.core.youtube.sabr.media.SabrMediaFetcher] 顺序下载 init+media 段落盘。
+   */
+  private suspend fun resolveDownloadFromPipeSabr(
+    request: PlaybackRequest,
+    maxHeight: Int?,
+    audioOnly: Boolean,
+  ): ResolvedDownload? {
+    val videoId = request.bvid
+    val token = awaitMobileMinter(videoId) ?: botGuard.generatePoToken(videoId)
+    if (token == null) {
+      Log.w(Tag, "resolveForDownload Pipe MWEB: no poToken → abort")
+      return null
+    }
+    val sts = resolveSignatureTimestamp(videoId)
+    // 下载不需要起播锁/单轨偏好：清 preferredQualityId 让 manifest 带全阶梯，再按 maxHeight 挑。
+    val buildReq = request.copy(preferredQualityId = null)
+    val built = buildWebSabrFallback(
+      videoId = videoId,
+      poToken = token,
+      signatureTimestamp = sts,
+      request = buildReq,
+      youtubeDefaultQuality = YoutubeDefaultQuality.Auto,
+      youtubeStartQuality = YoutubeStartQuality.Auto,
+      deadlineMs = 0L,
+      tokenArm = 1,
+      useMweb = true,
+    ) ?: return null
+    val (playback, sid) = built
+    val session = SabrStreamRegistry.get(sid)?.session ?: run {
+      Log.w(Tag, "resolveForDownload Pipe MWEB: session $sid 不在 registry")
+      return null
+    }
+    val videoCandidates = playback.videoTracks.filter { it.height > 0 && it.isSabrSingle }
+    val filteredVideo = if (maxHeight != null) {
+      videoCandidates.filter { it.height <= maxHeight }.ifEmpty { videoCandidates }
+    } else {
+      videoCandidates
+    }
+    val chosenVideo = if (audioOnly) null else {
+      filteredVideo.maxWithOrNull(
+        compareBy<PlaybackTrack> { it.height }
+          .thenBy { if (it.mimeType == "video/mp4") 1 else 0 }
+          .thenBy { if (it.codecs.contains("avc1", true)) 1 else 0 },
+      ) ?: return null
+    }
+    val chosenAudio = playback.audioTracks.firstOrNull() ?: run {
+      if (audioOnly || chosenVideo == null) return null
+      null
+    }
+    val durationSec = playback.durationMs.coerceAtLeast(0L) / 1000.0
+    fun estSize(track: PlaybackTrack?): Long {
+      if (track == null || track.bandwidth <= 0 || durationSec <= 0.0) return -1L
+      return (track.bandwidth / 8.0 * durationSec).toLong().takeIf { it > 0L } ?: -1L
+    }
+    fun partOf(track: PlaybackTrack): ResolvedPart = ResolvedPart(
+      url = track.baseUrl,
+      mimeType = track.mimeType,
+      codecs = track.codecs,
+      width = track.width,
+      height = track.height,
+      initRange = null,
+      mediaStartOffset = 0L,
+      estimatedSize = estSize(track),
+    )
+    val videoPart = chosenVideo?.let(::partOf)
+    val audioPart = chosenAudio?.let(::partOf)
+    if (videoPart == null && audioPart == null) return null
+    Log.i(
+      Tag,
+      "resolveForDownload Pipe MWEB ok videoId=$videoId sid=$sid " +
+        "video=${chosenVideo?.let { "itag${it.id} ${it.height}p ${it.codecs}" } ?: "none"} " +
+        "audio=${chosenAudio?.let { "itag${it.id} ${it.codecs}" } ?: "none"} " +
+        "videoFormats=${session.videoFormats.size} durationMs=${playback.durationMs}",
+    )
+    return ResolvedDownload(
+      videoId = videoId,
+      cid = 0L,
+      title = request.title,
+      coverUrl = request.coverUrl,
+      durationMs = playback.durationMs,
+      qualityLabel = if (audioOnly) "音频" else "${chosenVideo?.height ?: 0}p",
+      video = videoPart,
+      audio = audioPart,
+      muxed = null,
+      headers = YoutubePlaybackHeaders.asMap(),
     )
   }
 

@@ -168,7 +168,7 @@ class DownloadManager(
         codecs = part.codecs,
         initRange = part.initRange,
         mediaStartOffset = part.mediaStartOffset,
-        totalSize = -1L,
+        totalSize = if (part.estimatedSize > 0L) part.estimatedSize else -1L,
         status = DownloadStatus.QUEUED.key,
       ),
     )
@@ -351,8 +351,8 @@ class DownloadManager(
       "download item start id=${item.id} dl=${item.downloadId} kind=${item.kind} " +
         "host=${safeHost(effective.url)} fileLen=${file.length()} totalSize=${effective.totalSize}",
     )
-    // 首次探测总长(progressive 或未探)。
-    if (effective.totalSize <= 0L) {
+    // 首次探测总长(progressive 或未探)。SABR 伪 URL 不走 HTTP Range 探测。
+    if (effective.totalSize <= 0L && !effective.url.startsWith("sabr://")) {
       val total = engine.probeLength(effective.url, headers)
       Log.i(logTag, "probe item id=${item.id} dl=${item.downloadId} total=$total")
       if (total > 0L) {

@@ -705,6 +705,9 @@ class InnerTubeClient(
     return runCatching { store.account.first() }.getOrNull()?.takeIf { it.isLoggedIn }
   }
 
+  /** 供详情/下载等路径判断是否需要走登录态 MWEB 请求。 */
+  suspend fun isAccountLoggedIn(): Boolean = currentYoutubeAccount() != null
+
   /** 当前 visitorData（真实会话优先，否则合成）。GenerateIT 需带它把 integrityToken 绑定到会话。 */
   fun currentVisitorData(): String {
     val cached = visitorData
