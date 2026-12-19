@@ -341,6 +341,10 @@ class YoutubePlaybackResolver(
     // null → 会话回落自铸 token ⇒ 行为与臂 A 相同。**没有任何一条分支会让可播性变差。**
     val webSabrTokenArm: Int = when {
       !webSabrInPlay -> 0
+      // P11-375: 登录态 WEB 走臂 D——直接用 harvest WebView（已带账号登录态）捕获的完整材料
+      // （URL 已由浏览器 WASM transform 过 n，另含页面真 token/ustreamerConfig/cpn/leading bytes），
+      // 跳过本机 n-decrypt solver，取流走已验证的 SABR 材料会话。
+      accountLoggedIn -> 3
       WEB_SABR_ARM_EXPERIMENT -> SabrStreamRegistry.nextWebSabrTokenArm(videoId)
       WEB_SABR_ARM_B_ONLY -> 1
       else -> 0
