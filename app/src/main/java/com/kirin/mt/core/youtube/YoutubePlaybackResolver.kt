@@ -114,7 +114,12 @@ class YoutubePlaybackResolver(
    * 复用安全性:臂 B 只取 [HarvestMaterial.poTokenBytes](content-bound 绑 videoId,P11-117;不绑 itag
    * 与起播位置,P11-29),`atMs` 取**采集开始时刻**(偏保守,年龄只多不少)。
    */
-  private class HarvestProbe(val atMs: Long, val material: HarvestMaterial?)
+  private class HarvestProbe(
+    val atMs: Long,
+    val material: HarvestMaterial?,
+    /** 材料采集时的起播锚点；臂 D 复用整份材料时只允许同一 startMs（clientAbrState 绑位置）。 */
+    val startMs: Long = 0L,
+  )
 
   private val harvestProbes = java.util.concurrent.ConcurrentHashMap<String, HarvestProbe>()
 
@@ -2799,6 +2804,8 @@ class YoutubePlaybackResolver(
     /** body 里解出的选定档;解不出(YouTube proto 演进)时为 null → 用我们 /player 阶梯的默认档。 */
     val audioFormatId: SabrProto.FormatIdLite?,
     val videoFormatId: SabrProto.FormatIdLite?,
+    /** body field 2 selectedFormatIds 全量（材料会话实际绑定的格式集合，臂 D 用来对齐 served 档）。 */
+    val selectedFormatIds: List<SabrProto.FormatIdLite> = emptyList(),
     /**
      * 2026-09-20(A2 形状对齐):材料 body 里 client_abr_state 的原始字节,透传进会话 →
      * 请求时作为本请求 f1 之前的一份发出(protobuf 合并 ⇒ 我们的实时值覆盖标量、材料独有的
@@ -2841,28 +2848,31 @@ class YoutubePlaybackResolver(
     harvestProbes[videoId]?.let { prev ->
       if (now - prev.atMs < HARVEST_RETRY_WINDOW_MS) {
         val cached = prev.material
-        if (cached != null && allowReuse) {
+        // 臂 B 仍按 P11-208 复用 token；臂 D 的整份材料绑播放位置，只在同一 startMs 时复用；
+        // 位置不同/上次无材料则重新采集（而不是直接回 null 落回 solver——dev.r2445 重试即因此 abort）。
+        val samePositionForArmD = prev.startMs == startMs
+        if (cached != null && (allowReuse || samePositionForArmD)) {
           Log.i(
             Tag,
             "P11-208 harvest: $videoId 复用 ${now - prev.atMs}ms 前采到的材料" +
               "(poToken=${cached.poTokenBytes.size}B ustreamerCfg=${cached.ustreamerConfigBytes.size}B " +
-              "cpn=${cached.cpn})→ 不重复采集(防风控,P11-118g 窗 ${HARVEST_RETRY_WINDOW_MS}ms)",
+              "cpn=${cached.cpn} startMs=${prev.startMs})→ 不重复采集(防风控,P11-118g 窗 ${HARVEST_RETRY_WINDOW_MS}ms)",
           )
           return cached
         }
-        val noReuseReason =
-          if (cached != null) "但本臂不复用材料(P11-208:只有臂 B 复用 token)→ 回退自造材料"
-          else "但上次没有可用材料 → 回退自造材料"
+        val reason =
+          if (cached != null) "但材料绑定的 startMs=${prev.startMs} 与本次 ${startMs} 不同 → 重新采集"
+          else "上次没有可用材料 → 重新采集"
         Log.i(
           Tag,
-          "P11-118 harvest: $videoId 刚采集过(${now - prev.atMs}ms 前,窗口 ${HARVEST_RETRY_WINDOW_MS}ms)" + noReuseReason,
+          "P11-118 harvest: $videoId 刚采集过(${now - prev.atMs}ms 前,窗口 ${HARVEST_RETRY_WINDOW_MS}ms)$reason",
         )
-        return null
+      } else {
+        Log.i(Tag, "P11-118 harvest: $videoId 上次采集已 ${now - prev.atMs}ms(超窗口)→ 重新采集")
       }
-      Log.i(Tag, "P11-118 harvest: $videoId 上次采集已 ${now - prev.atMs}ms(超窗口)→ 重新采集")
     }
     // 占位:采集期间与「采集到但材料不可用」的失败分支都靠它保留节流(与 P11-118g 同口径)。
-    harvestProbes[videoId] = HarvestProbe(now, null)
+    harvestProbes[videoId] = HarvestProbe(now, null, startMs)
     val t0 = System.currentTimeMillis()
     // P11-126:把 harvest 的两层超时收敛进剩余预算——原来 40s+30s 是硬编码,与外层起播预算完全
     // 互不感知(真机 09-19:harvest 冷启烧到一半外层 30s 到期,整条 launch 被取消)。
@@ -2974,7 +2984,8 @@ class YoutubePlaybackResolver(
     )
     val material = HarvestMaterial(
       base, cpn, decoded.poToken, decoded.ustreamerConfig,
-      decoded.audioFormatId, decoded.videoFormatId, decoded.clientAbrStateRaw, decoded.clientInfoRaw,
+      decoded.audioFormatId, decoded.videoFormatId, decoded.selectedFormatIds,
+      decoded.clientAbrStateRaw, decoded.clientInfoRaw,
     )
     // 2026-09-20(补 P11-118c 判别实验):材料**解得出**时也把这份原始捕获存下来。此前 `cap` 只在
     // 「解不出材料」的三个失败分支里被 replay 取证,成功那份直接丢掉 —— 于是「会话建起来了、却在
@@ -2983,7 +2994,7 @@ class YoutubePlaybackResolver(
     // P11-208:把材料**本身**入窗(此前只存时间戳,材料当场丢)⇒ 45s 内的下一次 attempt 复用这枚
     // 页面 token,不再回落自铸。桩硬闸(上面那条 <MIN_USABLE_HARVEST_PO_TOKEN_BYTES)在写之前,
     // 故缓存里只有真 token。
-    harvestProbes[videoId] = HarvestProbe(now, material)
+    harvestProbes[videoId] = HarvestProbe(now, material, startMs)
     return material
   }
 
@@ -3284,6 +3295,31 @@ class YoutubePlaybackResolver(
       Log.w(Tag, "WEB-SABR: missing streams(video=${firstVideo != null} audio=${firstAudio != null})→ abort")
       return null
     }
+    // P11-376: 臂 D 材料会话只服务浏览器那一场绑定的格式。按 harvest 材料里的 videoFormatId(优先) /
+    // audioFormatId / selectedFormatIds 选出真实 served 的原始轨，把臂 D 的会话和清单收窄到它——
+    // dev.r2445 实测服务端只推 251/399，而我们请求 140/244 导致全部 MEDIA 被 whitelist 丢弃、6 次重试终态 evict。
+    val materialVideoRaw: JsonObject? = sessionMaterial?.let { m ->
+      val ids = linkedSetOf<Int>()
+      m.videoFormatId?.let { ids += it.itag }
+      m.selectedFormatIds.forEach { ids += it.itag }
+      ids.firstNotNullOfOrNull { id -> videoRaws.firstOrNull { (it.intOrNull("itag") ?: 0) == id } }
+    }
+    val materialAudioRaw: JsonObject? = sessionMaterial?.let { m ->
+      val ids = linkedSetOf<Int>()
+      m.audioFormatId?.let { ids += it.itag }
+      m.selectedFormatIds.forEach { ids += it.itag }
+      ids.firstNotNullOfOrNull { id -> audioRaws.firstOrNull { (it.intOrNull("itag") ?: 0) == id } }
+    }
+    if (sessionMaterial != null) {
+      Log.i(
+        Tag,
+        "WEB-SABR 臂D served 格式对齐: materialVideoId=${sessionMaterial.videoFormatId?.itag} " +
+          "materialAudioId=${sessionMaterial.audioFormatId?.itag} " +
+          "selected=${sessionMaterial.selectedFormatIds.map { it.itag }} → " +
+          "videoRaw=${materialVideoRaw?.intOrNull("itag") ?: "ladder-default"} " +
+          "audioRaw=${materialAudioRaw?.intOrNull("itag") ?: "ladder-default"}",
+      )
+    }
     // n-decrypt(yt-dlp solver;无 n 参数则跳过;transform 失败即 abort——未 transform POST 必 403)
     // **臂 D(材料 URL)整段跳过**——那份 URL 的 n 已由浏览器 WASM transform 过,且 solver 失败会
     // abort 掉手上唯一可用的材料;其余三臂用我们自己的 /player URL ⇒ 一律必跑。
@@ -3359,7 +3395,11 @@ class YoutubePlaybackResolver(
     // `video=null` → 重新 BUFFERING、pos 卡 0、duration 读成 Long.MIN → 判 ENDED → 看门狗 auto-retry
     // ⇒ **重载**。对照组(同日干净 visionOS 会话)从未出现这套 `0x0/tracks changed/ENDED` 模式。
     // 材料里真正不可替代的是 poToken/ustreamerConfig/cpn/URL,formatId 只是请求默认档(P11-29:token 不绑 itag)。
-    val vFmt = rawToSabrFormatId(firstVideo, firstVideo.intOrNull("height") ?: 0)
+    // P11-376: 臂 D 用材料绑定的 served 视频/音频档作为会话默认档（并在会话清单里只保留 served 视频档）；
+    // 其余臂仍按原阶梯选档。否则材料会话请求 140/244 时服务端只推 251/399，所有媒体被当作未请求格式丢弃。
+    val materialVideoFmt = materialVideoRaw?.let { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) }
+    val materialAudioFmt = materialAudioRaw?.let { rawToSabrFormatId(it, 0) }
+    val vFmt = materialVideoFmt ?: rawToSabrFormatId(firstVideo, firstVideo.intOrNull("height") ?: 0)
     // P11-119:音轨切换——消费 preferredAudioTrackId。此前 WEB-SABR 路径**完全不消费**它
     // (只有「缓存会话复用」那条老路会换 audioFormatId),而这条路每次重建会话 ⇒ 切轨恒不生效
     // (r1962 真机:点选中文轨后 `audio switch` 一次都没打)。
@@ -3371,7 +3411,12 @@ class YoutubePlaybackResolver(
           "→ audio=itag${preferredAudio.formatId.itag}",
       )
     }
-    val aFmt = preferredAudio?.formatId ?: rawToSabrFormatId(firstAudio, 0)
+    val aFmt = materialAudioFmt ?: preferredAudio?.formatId ?: rawToSabrFormatId(firstAudio, 0)
+    val sessionAudioTracks = if (sessionMaterial != null && materialAudioFmt != null) {
+      sabrAudioTracks.filter { it.formatId.itag == materialAudioFmt.itag }.ifEmpty { sabrAudioTracks }
+    } else {
+      sabrAudioTracks
+    }
     // P11-146:臂 D = 完整材料会话(fromSabrBytes,历史能播基底);其余三臂 = 自造会话
     // (臂 B 用 poTokenBytesOverride 直传 harvest 页 token 的原始字节,免 base64 往返;
     //  臂 C 的 poToken 为 ""(blank → ByteArray(0));臂 A 走 poToken 字符串解码)。
@@ -3386,8 +3431,12 @@ class YoutubePlaybackResolver(
       cookieHeader = "",
       visitorData = "",
       cpn = sessionMaterial.cpn,
-      videoFormats = videoRaws.map { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) },
-      audioTracks = sabrAudioTracks,
+      videoFormats = if (materialVideoFmt != null) {
+        listOf(materialVideoFmt)
+      } else {
+        videoRaws.map { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) }
+      },
+      audioTracks = sessionAudioTracks,
       leadingClientAbrStateBytes = sessionMaterial.clientAbrStateRaw,
       leadingClientInfoBytes = sessionMaterial.clientInfoRaw,
     ) else SabrSession.fromSabrData(

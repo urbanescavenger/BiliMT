@@ -511,6 +511,12 @@ internal object SabrProto {
     val audioFormatId: FormatIdLite?,
     val videoFormatId: FormatIdLite?,
     /**
+     * field 2 selectedFormatIds 全量(MWEB 浏览器请求里音频/视频都在这一组,例如 [251 audio, 248 video];
+     * field16/17 preferredFormatIds 可能只有部分格式或随协议演进). 材料会话里服务端只服务这组绑定格式,
+     * 臂 D 用它绑定实际请求的 formatId,避免请求未被服务的档导致 0 媒体。
+     */
+    val selectedFormatIds: List<FormatIdLite> = emptyList(),
+    /**
      * 2026-09-20(对齐 MWEB 形状):材料 body 里 `client_abr_state`(field 1)的**原始字节**。
      *
      * 为什么留原始字节而不是解成类型:浏览器那条 MWEB 的 clientAbrState 有 ~11 个我们**没建模**的字段
@@ -529,6 +535,7 @@ internal object SabrProto {
     var audioFmt: FormatIdLite? = null
     var videoFmt: FormatIdLite? = null
     var poToken: ByteArray = ByteArray(0)
+    val selectedFormats = ArrayList<FormatIdLite>()
     // 2026-09-20:保留 client_abr_state(field 1)的原始字节——对齐 MWEB 形状用(我们只建模 17 个字段,
     // 浏览器 MWEB 那条还有 ~11 个没建模的,原样透传才能不动语义地对齐)。见 DecodedAbrRequest。
     var clientAbrRaw: ByteArray? = null
@@ -537,6 +544,7 @@ internal object SabrProto {
       val f = r.nextField() ?: break
       when (f.fieldNumber) {
         1 -> if (clientAbrRaw == null) clientAbrRaw = f.value as ByteArray
+        2 -> runCatching { decodeFormatIdLite(f.value as ByteArray) }.getOrNull()?.let { selectedFormats += it }
         5 -> ustreamerConfig = f.value as ByteArray
         16 -> if (audioFmt == null) audioFmt = decodeFormatIdLite(f.value as ByteArray)
         17 -> if (videoFmt == null) videoFmt = decodeFormatIdLite(f.value as ByteArray)
@@ -547,7 +555,7 @@ internal object SabrProto {
         }
       }
     }
-    return DecodedAbrRequest(poToken, ustreamerConfig, audioFmt, videoFmt, clientAbrRaw, clientInfoRaw)
+    return DecodedAbrRequest(poToken, ustreamerConfig, audioFmt, videoFmt, selectedFormats, clientAbrRaw, clientInfoRaw)
   }
 
   /**
