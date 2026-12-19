@@ -57,7 +57,7 @@ class YoutubeLoginActivity : ComponentActivity() {
       val cookies = runCatching {
         CookieManager.getInstance().getCookie("https://www.youtube.com")
       }.getOrNull()
-      if (!loggedIn && YoutubeAuth.isAuthenticatedCookie(cookies)) {
+      if (!loggedIn && cookies != null && YoutubeAuth.isAuthenticatedCookie(cookies)) {
         loggedIn = true
         latestCookies = cookies
         Log.i(logTag, "login cookie detected; saving cookies immediately, loading watch page for pot")
@@ -170,7 +170,7 @@ class YoutubeLoginActivity : ComponentActivity() {
   private fun finishAndSave() {
     if (finished) return
     val cookies = currentAuthCookies()
-    if (!YoutubeAuth.isAuthenticatedCookie(cookies)) {
+    if (cookies == null || !YoutubeAuth.isAuthenticatedCookie(cookies)) {
       finished = true
       Toast.makeText(this, R.string.youtube_login_failed, Toast.LENGTH_SHORT).show()
       finish()
@@ -180,10 +180,11 @@ class YoutubeLoginActivity : ComponentActivity() {
     mainHandler.removeCallbacksAndMessages(null)
     val appContainer = (application as BiliTvApplication).appContainer
     val token = poToken
+    val savedCookies = cookies
     lifecycleScope.launch {
-      appContainer.youtubeAccountStore.save(cookies, token)
+      appContainer.youtubeAccountStore.save(savedCookies, token)
       runCatching { CookieManager.getInstance().flush() }
-      Log.i(logTag, "account saved len=${cookies.length} poToken=${!token.isNullOrBlank()}")
+      Log.i(logTag, "account saved len=${savedCookies.length} poToken=${!token.isNullOrBlank()}")
       setResult(RESULT_OK)
       finish()
     }
