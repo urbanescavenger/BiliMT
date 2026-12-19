@@ -449,8 +449,8 @@
 
 ## v4.0.1
 
-**稳定版：YouTube 登录线打通 + 新增「Pipe 优先」播放路径（PipePipe 成熟登录链 + yt-dlp/ejs 0.9.0 solver）+ 下载/更新/备份修复。**
-本版整合 v4.0.1-alpha.1 ~ alpha.5，逐版本条目见下方 alpha 节。
+**稳定版：YouTube 登录线打通 + 新增「Pipe 优先」播放路径（PipePipe 成熟登录链 + yt-dlp/ejs 0.9.0 solver）+ 简介/下载接入 MWEB SABR + 下载/更新/备份修复。**
+本版整合 v4.0.1-alpha.1 ~ alpha.6，逐版本条目见下方 alpha 节。
 
 ### 主线一：YouTube 登录与播放（alpha.3 ~ alpha.5）
 
@@ -464,16 +464,18 @@
   - yt-dlp/ejs solver 升级到 0.9.0（支持 `player-plasma-es6-tcl` 变体），新增 require shim 并修正 n 响应解析。
   - 真机 dev.r2447 验证：`postJson /player client=MWEB ... account=logged` → `playable=OK`；`solver: ok challenges=1 nChanged=true`；`playerState=3(READY)`，480p 起播自动升档至 1440p / 2160p，全程无 `LOGIN_REQUIRED` / 格式墙。
 
-### 主线二：下载 / WebDAV / 更新（alpha.1 / alpha.2 / alpha.4）
+### 主线二：下载 / 简介 / 播放列表 / WebDAV / 更新（alpha.1 / alpha.2 / alpha.4 / alpha.6）
 
+- **简介/下载接入 Pipe MWEB 登录链（alpha.6，P11-378）**：`getVideoDetail` 登录态优先 `Client.MWEB /player` 解析 `videoDetails/shortDescription`；`resolveForDownload` 登录态新增 Pipe MWEB SABR 分件下载（自有 `/player` URL + 页面 token + 新 solver + `SabrMediaFetcher` init+media 段落盘，离线播放器现场合并视频/音频文件）。真机 dev.r2451 验证 1080p 视频 itag137 + 音频 itag140 全部完成，分段无重复。
+- **播放列表手动添加隐藏「下载」（alpha.6，P11-379）**：长按视频「加入播放列表」选择弹窗过滤 `DOWNLOAD_PLAYLIST_NAME`，不再显示也不参与确认差量；「下载」仅由下载完成自动存档。
 - **YouTube 下载解析修复（alpha.1，P11-360~362）**：`resolveForDownload` 优先复用 VISIONOS 直链，失败落 NewPipe `getInfo`；App 重启后台强制刷新 TVBox 配置与 IPTV 频道列表（忽略 TTL / 进程内缓存）。
 - **WebDAV 优化（alpha.2，P11-363/364）**：WebDAV 强制直连绕过系统代理；日志上传前 gzip 压缩。
 - **debug 更新下载竞态修复（alpha.4，P11-371）**：debug release 增加版本化 asset `BiliMT-dev.rN.apk` + 固定 asset；`UpdateManager` 按版本名选 asset、尺寸校验与状态日志；清缓存同时清 `filesDir/updates` 并重置更新状态。
 
 ### 验证
 
-- 云编译：alpha.5 代码 run `50509691467`（`7ed37161`）通过；alpha.4 run `50497928883`、alpha.3 run `50464882430` 等均通过。
-- 真机：dev.r2447（Pipe 优先）日志 `logs_live_20261220_002203.log.gz` 验证端到端成功起播 2160p。
+- 云编译：alpha.6 代码 run `50513043163`（P11-378）与 `50514250414`（P11-379）通过；alpha.5 run `50509691467`（`7ed37161`）、alpha.4 run `50497928883`、alpha.3 run `50464882430` 等均通过。
+- 真机：dev.r2447（Pipe 优先）验证端到端起播 2160p；dev.r2451 验证 MWEB 简介加载（`videoDetails=true descLen=291`）与 SABR 下载（视频 528 段 / 音频 295 段，无重复段）完成。
 
 ---
 
