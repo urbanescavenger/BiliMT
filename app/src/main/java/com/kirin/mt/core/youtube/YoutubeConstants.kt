@@ -37,6 +37,12 @@ object YoutubeConstants {
   /** X-Youtube-Client-Name 数值 id（WEB=1）。 */
   const val ClientNameId = "1"
 
+  /** MWEB 客户端（PipePipe 登录态默认 client，对齐 PipePipeExtractor MWEB_USER_AGENT）。 */
+  const val MwebClientName = "MWEB"
+  const val MwebClientNameId = "2"
+  const val MwebUserAgent =
+    "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)"
+
   /** ANDROID 客户端（/player 回退用）：guest 取流更宽容，browse 已废弃不可用。 */
   const val AndroidClientVersion = "21.03.36"
   const val AndroidSdkVersion = "36"

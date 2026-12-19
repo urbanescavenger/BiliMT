@@ -233,7 +233,7 @@ internal fun LiveScreen(
       if (page == null) {
         // IPTV:一次拉全量,无分页。未配置源时 getChannels 返回空 → 空态提示去设置。
         // 判活结果(启动扫描/截帧回写,app 级 store)活源前置重排 urls:点开即播活源。
-        val channels = iptvRepository.getChannels()
+        val channels = iptvRepository.getChannels(forceRefresh = request.refreshKey > 0)
           .map { channel -> channel.copy(urls = iptvProbeStore.reorderUrls(channel.urls)) }
         if (channels.isEmpty()) {
           LiveState.Empty

@@ -13,6 +13,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import java.io.IOException
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,7 +23,18 @@ import java.util.concurrent.TimeUnit
  * 复用 [com.kirin.mt.core.network.BiliHttpClientFactory.createDownloadClient] 的长超时客户端
  * (connect 30s / read 300s / write 60s),适合大文件上传下载。
  */
-class WebDavRepository(private val client: OkHttpClient) {
+class WebDavRepository(baseClient: OkHttpClient) {
+  /**
+   * P11-363:强制直连,绕过系统代理。真机(2026-12-15)日志可见盒子系统代理 `127.0.0.1:10808`
+   * 在线时,WebDAV 探测/上传同样走代理:2.3MB 用了 24.5s、8.4MB 用了 30.2s,用户反馈「日志直接
+   * 传很快,走代理到本地网络上传就慢」。自建 WebDAV 通常在本地/国内网络,绕代理反而更快。
+   * 只在 WebDAV 自己的 client 上覆盖(derived 自传入的 downloadHttpClient,共享连接池),不影响
+   * 同源的更新下载、IPTV 频道、视频下载;设置 proxy 后 OkHttp 不再使用 ProxySelector,
+   * HealthyDns 的坏 IP 拉黑 + DoH 补全在直连路径上照常生效。
+   */
+  private val client: OkHttpClient = baseClient.newBuilder()
+    .proxy(Proxy.NO_PROXY)
+    .build()
   private val jsonMediaType = "application/json".toMediaType()
 
   /**

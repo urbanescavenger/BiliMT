@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             searchHistoryStore = appContainer.searchHistoryStore,
             sessionStore = appContainer.sessionStore,
             youtubeChannelStore = appContainer.youtubeChannelStore,
+            youtubeAccountStore = appContainer.youtubeAccountStore,
             youtubeHistoryStore = appContainer.youtubeHistoryStore,
             hongguoHistoryStore = appContainer.hongguoHistoryStore,
             youtubeRepository = appContainer.youtubeRepository,

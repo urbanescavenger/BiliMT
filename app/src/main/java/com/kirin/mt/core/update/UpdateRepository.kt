@@ -78,7 +78,12 @@ class UpdateRepository(
     val versionName = Regex("""versionName=(\S+)""").find(body)?.groupValues?.get(1)
       ?: "dev"
     val assets = obj["assets"]?.jsonArray?.toAssets().orEmpty()
-    val matchingAsset = assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+    // 优先版本化 asset（BiliMT-dev.rN.apk，旧构建被覆盖时仍可完整下载），
+    // 其次固定名 BiliMT-debug.apk，最后任意 APK。
+    val matchingAsset = assets.firstOrNull {
+      it.name.endsWith(".apk", ignoreCase = true) && it.name.contains(versionName, ignoreCase = true)
+    } ?: assets.firstOrNull { it.name == "BiliMT-debug.apk" }
+      ?: assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
       ?: assets.firstOrNull()
     return UpdateInfo(
       tagName = "debug",

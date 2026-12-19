@@ -51,6 +51,8 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
     NewPipeHolder.init(appContainer.youtubeHttpClient, appContainer.biliTvPoTokenProvider)
     // 预热 api.bilibili.com 连接池,首开主页/播放省掉冷建连。fire-and-forget。
     appContainer.warmupApiConnection()
+    // 每次 app 重启刷新 TVBox 站点配置 + IPTV 频道列表(远端清单会变,后台更新缓存)。
+    appContainer.refreshTvboxAndIptvOnStartup()
     // IPTV 源判活扫描(延迟 15s 后台跑,判活一次本次启动全程复用,仅 TV 路径消费)。
     appContainer.startIptvSourceProbe()
     // P11-176:预热 WebDAV 主机(已配置才做)。真机实测该服务器空闲后第一笔要 >15s 才回(边缘冷启),

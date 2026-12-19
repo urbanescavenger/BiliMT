@@ -110,6 +110,9 @@ fun MobileSettingsScreen(
   apkInstaller: ApkInstaller,
   sessionStore: SessionStore,
   authRepository: AuthRepository,
+  youtubeAccount: com.kirin.mt.core.youtube.YoutubeAccount,
+  onYoutubeLogin: () -> Unit,
+  onYoutubeLogout: () -> Unit,
   onOpenFollows: (FollowManageKind) -> Unit,
   onLogin: () -> Unit,
   onOpenLogs: () -> Unit,
@@ -264,6 +267,9 @@ fun MobileSettingsScreen(
     MobileYoutubeSettingsSection(
       settings = settings,
       appSettingsStore = appSettingsStore,
+      youtubeAccount = youtubeAccount,
+      onYoutubeLogin = onYoutubeLogin,
+      onYoutubeLogout = onYoutubeLogout,
     )
 
     // ===== 界面与交互 =====
@@ -349,6 +355,7 @@ fun MobileSettingsScreen(
       onClick = {
         scope.launch {
           val result = appCacheManager.clearCache()
+          updateManager.resetAfterCacheClear()
           cacheSizeBytes = appCacheManager.cacheSizeBytes()
           Toast.makeText(
             context,
@@ -855,16 +862,20 @@ private fun MobileWebDavSelectionDialog(
       com.kirin.mt.core.webdav.WebDavBackupItem.Piped,
       com.kirin.mt.core.webdav.WebDavBackupItem.Watched,
       com.kirin.mt.core.webdav.WebDavBackupItem.BiliAccount,
+      com.kirin.mt.core.webdav.WebDavBackupItem.YoutubeAccount,
       com.kirin.mt.core.webdav.WebDavBackupItem.Iptv,
       com.kirin.mt.core.webdav.WebDavBackupItem.Tvbox,
     )
   } else {
     com.kirin.mt.core.webdav.WebDavBackupItem.entries
   }
-  // 备份默认只勾选日志;B站账号登录态默认不选。
-  // 还原默认勾选除 B站账号外的各项(登录态还原较敏感,需显式勾选)。
+  // 备份默认只勾选日志;账号登录态默认不选。
+  // 还原默认勾选除账号登录态外的各项(登录态还原较敏感,需显式勾选)。
   val defaultSelected = if (isRestore) {
-    items.filter { it != com.kirin.mt.core.webdav.WebDavBackupItem.BiliAccount }
+    items.filter {
+      it != com.kirin.mt.core.webdav.WebDavBackupItem.BiliAccount &&
+        it != com.kirin.mt.core.webdav.WebDavBackupItem.YoutubeAccount
+    }
   } else {
     items.filter { it == com.kirin.mt.core.webdav.WebDavBackupItem.Logs }
   }
@@ -876,6 +887,7 @@ private fun MobileWebDavSelectionDialog(
     com.kirin.mt.core.webdav.WebDavBackupItem.Piped -> stringResource(R.string.settings_webdav_item_piped)
     com.kirin.mt.core.webdav.WebDavBackupItem.Watched -> stringResource(R.string.settings_webdav_item_watched)
     com.kirin.mt.core.webdav.WebDavBackupItem.BiliAccount -> stringResource(R.string.settings_webdav_item_biliaccount)
+    com.kirin.mt.core.webdav.WebDavBackupItem.YoutubeAccount -> stringResource(R.string.settings_webdav_item_youtubeaccount)
     com.kirin.mt.core.webdav.WebDavBackupItem.Iptv -> stringResource(R.string.settings_webdav_item_iptv)
     com.kirin.mt.core.webdav.WebDavBackupItem.Tvbox -> stringResource(R.string.settings_webdav_item_tvbox)
     com.kirin.mt.core.webdav.WebDavBackupItem.Logs -> stringResource(R.string.settings_webdav_item_logs)
@@ -1247,6 +1259,9 @@ private fun MobileTvboxEditDialog(
 private fun MobileYoutubeSettingsSection(
   settings: AppSettings,
   appSettingsStore: AppSettingsStore,
+  youtubeAccount: com.kirin.mt.core.youtube.YoutubeAccount,
+  onYoutubeLogin: () -> Unit,
+  onYoutubeLogout: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
   var showEditDialog by remember { mutableStateOf(false) }
@@ -1308,6 +1323,12 @@ private fun MobileYoutubeSettingsSection(
         selectedLabel = settings.youtubeContentRegion.label,
         options = enumOptions(YoutubeContentRegion.entries) { it.label },
         onSelected = { scope.launch { appSettingsStore.setYoutubeContentRegion(it) } },
+      )
+      MobileSwitchRow(
+        title = stringResource(R.string.settings_youtube_account_title),
+        description = stringResource(R.string.settings_youtube_account_description),
+        checked = youtubeAccount.isLoggedIn,
+        onCheckedChange = { enabled -> if (enabled) onYoutubeLogin() else onYoutubeLogout() },
       )
       // SABR 相关三项保留原纯标签分组,信息结构不变。
       MobileSettingsSectionHeader(stringResource(R.string.settings_youtube_sabr_section))

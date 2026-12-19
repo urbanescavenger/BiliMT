@@ -195,6 +195,7 @@ fun BiliTvApp(
   searchHistoryStore: SearchHistoryStore,
   sessionStore: SessionStore,
   youtubeChannelStore: com.kirin.mt.core.youtube.YoutubeChannelStore,
+  youtubeAccountStore: com.kirin.mt.core.youtube.YoutubeAccountStore,
   youtubeHistoryStore: com.kirin.mt.core.youtube.YoutubeHistoryStore,
   hongguoHistoryStore: com.kirin.mt.core.storage.HongguoHistoryStore,
   youtubeRepository: com.kirin.mt.core.youtube.YoutubeRepository,
@@ -208,6 +209,9 @@ fun BiliTvApp(
 ) {
   val settings by appSettingsStore.settings.collectAsState(initial = AppSettings())
   val youtubeChannels by youtubeChannelStore.channels.collectAsState(initial = emptyList())
+  val youtubeAccount by youtubeAccountStore.account.collectAsState(
+    initial = com.kirin.mt.core.youtube.YoutubeAccount(),
+  )
   val webDavConfig by webdavConfigStore.config.collectAsState(initial = com.kirin.mt.core.webdav.WebDavConfig())
   val updateState by updateManager.state.collectAsState()
   val context = LocalContext.current
@@ -892,6 +896,7 @@ fun BiliTvApp(
                 onClearCache = {
                   coroutineScope.launch {
                     val result = appCacheManager.clearCache()
+                    updateManager.resetAfterCacheClear()
                     cacheSizeBytes = appCacheManager.cacheSizeBytes()
                     refreshLogFiles()
                     Toast.makeText(
@@ -1037,6 +1042,10 @@ fun BiliTvApp(
                 onBackupLog = { info ->
                   coroutineScope.launch {
                     val result = webdavBackupService.backupLogFile(webDavConfig, info)
+                    if (result.isSuccess) {
+                      if (viewingLogFile == info.file) viewingLogFile = null
+                      refreshLogFiles()
+                    }
                     val msg = result.fold(
                       onSuccess = { localizedContext.getString(R.string.settings_logs_backup_success) },
                       onFailure = { localizedContext.getString(R.string.settings_logs_backup_failed, it.message ?: "") },
@@ -1204,6 +1213,15 @@ fun BiliTvApp(
                   speedTestState = SpeedTestUiState.Idle
                 },
                 channels = youtubeChannels,
+                youtubeAccount = youtubeAccount,
+                onYoutubeLogin = {
+                  com.kirin.mt.ui.settings.YoutubeLoginActivity.start(context)
+                },
+                onYoutubeLogout = {
+                  coroutineScope.launch {
+                    com.kirin.mt.core.youtube.clearYoutubeAccount(youtubeAccountStore)
+                  }
+                },
                 onAddYoutubeChannel = { input ->
                   runCatching {
                     val channel = youtubeRepository.resolveChannel(input)

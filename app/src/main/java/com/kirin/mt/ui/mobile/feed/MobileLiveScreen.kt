@@ -201,7 +201,7 @@ fun MobileLiveScreen(
       val state = try {
         if (key == IptvTabKey) {
           // IPTV:一次拉全量,无分页。未配置源时 getChannels 返回空 → 空态提示去设置。
-          val channels = iptvRepository.getChannels()
+          val channels = iptvRepository.getChannels(forceRefresh = forceRefresh)
           if (channels.isEmpty()) {
             MobileLiveSectionState.Empty
           } else {

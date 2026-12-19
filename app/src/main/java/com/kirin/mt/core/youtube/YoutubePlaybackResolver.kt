@@ -90,6 +90,8 @@ class YoutubePlaybackResolver(
    * 它跑一次真实桌面 WebView 的 watch 页,截获浏览器自己发的 SABR POST;那份材料服务端才认。
    */
   private val sabrHarvester: YoutubeSabrHarvester? = null,
+  /** 已登录的 YouTube 账号：有登录态时优先走 VISIONOS 直链(登录身份播放)，匿名默认链路保持不变。 */
+  private val youtubeAccountStore: YoutubeAccountStore? = null,
 ) {
 
   /** 从 player base.js 提取的 signatureTimestamp（对齐 youtubei.js Player.ts #getSignatureTimestamp）。 */
@@ -112,7 +114,12 @@ class YoutubePlaybackResolver(
    * 复用安全性:臂 B 只取 [HarvestMaterial.poTokenBytes](content-bound 绑 videoId,P11-117;不绑 itag
    * 与起播位置,P11-29),`atMs` 取**采集开始时刻**(偏保守,年龄只多不少)。
    */
-  private class HarvestProbe(val atMs: Long, val material: HarvestMaterial?)
+  private class HarvestProbe(
+    val atMs: Long,
+    val material: HarvestMaterial?,
+    /** 材料采集时的起播锚点；臂 D 复用整份材料时只允许同一 startMs（clientAbrState 绑位置）。 */
+    val startMs: Long = 0L,
+  )
 
   private val harvestProbes = java.util.concurrent.ConcurrentHashMap<String, HarvestProbe>()
 
@@ -172,6 +179,10 @@ class YoutubePlaybackResolver(
     val deliveryPriority = appSettingsStore?.settings?.first()?.youtubeDeliveryPriority ?: YoutubeDeliveryPriority.Sabr
     val dashFirst = deliveryPriority == YoutubeDeliveryPriority.Dash
     val webSabrFirst = deliveryPriority == YoutubeDeliveryPriority.WebSabr
+    // P11-377: Pipe 路径=登录态 MWEB /player + yt-dlp/ejs 0.9.0 solver + 自己的 /player URL SABR
+    // （完全走 PipePipe 成熟链，不复用 harvest 材料 URL）。单独一档便于验证，成功后吸收进默认链。
+    val pipeFirst = deliveryPriority == YoutubeDeliveryPriority.Pipe
+    val webSabrPathFirst = webSabrFirst || pipeFirst
 
     // ── P11-342:visionOS 直链档(播放优先级第 4 档)——选中时**最优先**直通 ──
     // GAPIS base + visionOS UA 匿名签名直链,免 PO token/WebView/n 解密(RAK 实测普通+attestation
@@ -179,8 +190,21 @@ class YoutubePlaybackResolver(
     // (2026-08 起 IOS 需 GVS PO token,无 token 仅 ~1MB 配约 1 分钟,结构性死刑)。
     // 档位语义与 Dash/WebSabr 一致=「先走这条路」,不进兜底链:单臂失败即落下方现有全链
     // (NewPipe 主链),选中失败也不比默认档更糟;未选中整块跳过。
-    val directArm = when (deliveryPriority) {
-      YoutubeDeliveryPriority.VisionOsDirect -> InnerTubeClient.Client.VISION_OS to true
+    val accountLoggedIn = runCatching {
+      youtubeAccountStore?.account?.first()?.isLoggedIn == true
+    }.getOrDefault(false)
+    val directArm = when {
+      // P11-377: Pipe 路径直通 MWEB 登录链，不再先打 VISIONOS 浪费一次 LOGIN_REQUIRED。
+      pipeFirst -> null
+      // 有登录态时优先用 VISIONOS 直链走登录身份播放(即使用户保持默认「NewPipe 优先」)；
+      // 直链失败仍会落下面所选优先级的现有链。
+      accountLoggedIn -> {
+        if (deliveryPriority != YoutubeDeliveryPriority.VisionOsDirect) {
+          Log.i(Tag, "account logged in → prefer VISIONOS direct first (deliveryPriority=$deliveryPriority)")
+        }
+        InnerTubeClient.Client.VISION_OS to true
+      }
+      deliveryPriority == YoutubeDeliveryPriority.VisionOsDirect -> InnerTubeClient.Client.VISION_OS to true
       else -> null
     }
     if (directArm != null) {
@@ -300,7 +324,7 @@ class YoutubePlaybackResolver(
       replayHarvestCapture(staleWebCapture)
     }
 
-    val webSabrInPlay = webSabrFirst ||
+    val webSabrInPlay = webSabrPathFirst ||
       SabrStreamRegistry.reloadCount(videoId) > 0 ||
       SabrStreamRegistry.isDashFallbackFailed(videoId)
     // P11-145:token 三臂(P11-144 的「材料派/自造派」二臂已被 r2030 判读 —— 材料 URL 会话即使 token
@@ -328,6 +352,13 @@ class YoutubePlaybackResolver(
     // null → 会话回落自铸 token ⇒ 行为与臂 A 相同。**没有任何一条分支会让可播性变差。**
     val webSabrTokenArm: Int = when {
       !webSabrInPlay -> 0
+      // P11-377: Pipe 路径 = 臂 B（自己的 MWEB /player URL + 完整格式阶梯 + harvest 页面真 token +
+      // 新 EJS solver 解 n）——对齐 PipePipe 的 /player + decoder 流程，避开材料 URL 的格式墙。
+      pipeFirst -> 1
+      // P11-375: 登录态 WEB 走臂 D——直接用 harvest WebView（已带账号登录态）捕获的完整材料
+      // （URL 已由浏览器 WASM transform 过 n，另含页面真 token/ustreamerConfig/cpn/leading bytes），
+      // 跳过本机 n-decrypt solver，取流走已验证的 SABR 材料会话。
+      accountLoggedIn -> 3
       WEB_SABR_ARM_EXPERIMENT -> SabrStreamRegistry.nextWebSabrTokenArm(videoId)
       WEB_SABR_ARM_B_ONLY -> 1
       else -> 0
@@ -358,7 +389,7 @@ class YoutubePlaybackResolver(
     // P11-126:先看剩余预算够不够——不够就不进 harvest(它最长会烧 40s+30s),直接落 NewPipe。
     // 真机 09-19:harvest 冷启把 30s 预算吃光,整条 launch 被取消,连兜底会话也白建;这条早退
     // 至少保证「兜底能落地、用户不必白等」。
-    val webSabrFirstBudgetShort = webSabrFirst && poToken != null && remainingMs() < MinWebSabrFirstBudgetMs
+    val webSabrFirstBudgetShort = webSabrPathFirst && poToken != null && remainingMs() < MinWebSabrFirstBudgetMs
     if (webSabrFirstBudgetShort) {
       Log.w(
         Tag,
@@ -380,8 +411,8 @@ class YoutubePlaybackResolver(
     // P11-150:轮换放行只在**实验打开**时成立。默认关时 armRotationOpen 恒 false ⇒
     // 判死标记**完全生效**(WEB-SABR 失败一次即永久让位主链 = P11-138 的产品语义,用户几秒内能看)。
     val armRotationOpen = WEB_SABR_ARM_EXPERIMENT && armsTried < 4
-    val webSabrFirstBlocked = webSabrFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && !armRotationOpen
-    if (webSabrFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && armRotationOpen) {
+    val webSabrFirstBlocked = webSabrPathFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && !armRotationOpen
+    if (webSabrPathFirst && SabrStreamRegistry.isWebSabrFailed(videoId) && armRotationOpen) {
       Log.w(
         Tag,
         "WEB-SABR 优先:该视频已判死,但**四臂实验未试满**($armsTried/4)→ 继续轮换" +
@@ -395,9 +426,15 @@ class YoutubePlaybackResolver(
           "落 NewPipe 主链(pot-less SABR 实测可播)",
       )
     }
-    if (webSabrFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
+    if (webSabrPathFirst && poToken != null && !webSabrFirstBudgetShort && !webSabrFirstBlocked) {
+      val modeLabel = if (pipeFirst) "Pipe(MWEB)" else "WEB-SABR"
+      Log.i(Tag, "$modeLabel 优先: pipeFirst=$pipeFirst webSabrFirst=$webSabrFirst arm=${armLabelOf(webSabrTokenArm)}")
       val webSabr = runCatchingCancellable {
-        buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
+        buildWebSabrFallback(
+          videoId, webSabrPoToken, signatureTimestamp, request,
+          youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm,
+          useMweb = pipeFirst,
+        )
       }.onFailure {
         // P11-125:这条链整条包 runCatching——不落证就等于「失败且不知道为什么」。
         Log.w(Tag, "WEB-SABR(优先)链异常: ${it::class.simpleName}: ${it.message}", it)
@@ -405,13 +442,13 @@ class YoutubePlaybackResolver(
       if (webSabr != null) {
         SabrStreamRegistry.clearWebSabrFailed(videoId)
         YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
-        Log.i(Tag, "WEB-SABR 优先(用户设置) → playback ready: videoId=$videoId sid=${webSabr.second} → sabr:// DASH")
+        Log.i(Tag, "$modeLabel 优先(用户设置) → playback ready: videoId=$videoId sid=${webSabr.second} → sabr:// DASH")
         return@withContext webSabr.first
       }
       SabrStreamRegistry.markWebSabrFailed(videoId)
       Log.w(
         Tag,
-        "WEB-SABR 臂${armLabelOf(webSabrTokenArm)} 本轮失败 → 落 NewPipe 主链(SABR→DASH 兜底)" +
+        "$modeLabel 臂${armLabelOf(webSabrTokenArm)} 本轮失败 → 落 NewPipe 主链(SABR→DASH 兜底)" +
           "(四臂进度 ${SabrStreamRegistry.webSabrArmsTried(videoId)}/4;P11-149 汇总行)",
       )
     }
@@ -508,7 +545,11 @@ class YoutubePlaybackResolver(
             (SabrStreamRegistry.reloadCount(videoId) > 0 && poToken != null))
       if (webSabrDue) {
         val webSabr = runCatchingCancellable {
-          buildWebSabrFallback(videoId, webSabrPoToken, signatureTimestamp, request, youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm)
+          buildWebSabrFallback(
+            videoId, webSabrPoToken, signatureTimestamp, request,
+            youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm,
+            useMweb = pipeFirst,
+          )
         }.onFailure {
           // P11-125:同上——兜底段失败也必须留证。
           Log.w(Tag, "WEB-SABR(兜底)链异常: ${it::class.simpleName}: ${it.message}", it)
@@ -2329,12 +2370,15 @@ class YoutubePlaybackResolver(
   }
 
   /**
-   * 下载专用解析:用 NewPipe [StreamInfo.getInfo] 取**已解密直链**(非 SABR `sabr://`),供离线下载。
+   * 下载专用解析:优先复用播放的 VISIONOS 直链 `/player`(与 [resolve] 直链臂同源:GAPIS + 当前进程
+   * visitor/cookie),拿 adaptiveFormats 的 url + init/index range;失败再落 NewPipe [StreamInfo.getInfo]
+   * (已解密直链,非 SABR `sabr://`)。
    *
-   * 播放 [resolve] 优先 SABR,产出的轨是 `sabr://` 协议不可直接下载字节;这里独立走 NewPipe 直链路径
-   * (content 已 n/s 解密,同 [buildDashFallbackFromNewPipe])。
+   * 为什么改直链优先:2026-12-15 真机日志 `logs_live_20261215_162357/162447/162657.log` 同一视频
+   * `xYBhsUnqQJo` 播放走 VISIONOS direct 成功,下载走 NewPipe `getInfo` 却因 YouTube bot 闸返回
+   * `LOGIN_REQUIRED`(NewPipe 内部打 `youtubei.googleapis.com` 且不带播放侧会话上下文)→「能播不能下」。
    *
-   * @param preferMuxed true=音视频一体 progressive 单文件(≤720p itag 18/22);false=video-only + audio 分文件。
+   * @param preferMuxed true=优先音视频一体 progressive 单文件(≤720p);无 progressive 退为 video-only + audio 分文件。
    * @param maxHeight 视频最大高度(null=最高)。video-only 高清常见 VP9/AV1,设备需支持硬解。
    */
   suspend fun resolveForDownload(
@@ -2344,7 +2388,14 @@ class YoutubePlaybackResolver(
     audioOnly: Boolean = false,
   ): ResolvedDownload? {
     val videoId = request.bvid
-    val info = runCatching { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
+    val direct = runCatchingCancellable {
+      resolveDownloadFromVisionOsDirect(request, preferMuxed, maxHeight, audioOnly)
+    }.onFailure {
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 异常: ${it::class.simpleName}: ${it.message}", it)
+    }.getOrNull()
+    if (direct != null) return direct
+    Log.w(Tag, "resolveForDownload: VISIONOS direct 未产出 → 落 NewPipe getInfo 兜底")
+    val info = runCatchingCancellable { StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId") }
       .getOrElse {
         // 只打 message 会漏(某些异常 message 为 null,曾被误报成「无直链」)——带上异常类 + 首个堆栈帧。
         Log.w(Tag, "resolveForDownload: NewPipe getInfo failed: ${it.javaClass.simpleName}: ${it.message}", it)
@@ -2470,6 +2521,149 @@ class YoutubePlaybackResolver(
       headers = headers,
     )
   }
+
+  /**
+   * 用播放同款 VISIONOS 直链 `/player`(GAPIS)构造下载解析结果。
+   *
+   * 与 [buildPlaybackInfoFromDirect] 共用同一入口 [innerTubeClient].postJson + VISIONOS/GAPIS,拿到
+   * 当前进程 visitor/cookie 绑定的签名直链,绕开 NewPipe 独立请求被 YouTube bot 闸拦截的问题。
+   * 只收带 url(非 cipher)且具备 init/index range 的 adaptive 轨;progressive 合并流从 `formats` 里挑。
+   */
+  private suspend fun resolveDownloadFromVisionOsDirect(
+    request: PlaybackRequest,
+    preferMuxed: Boolean,
+    maxHeight: Int?,
+    audioOnly: Boolean,
+  ): ResolvedDownload? {
+    val videoId = request.bvid
+    val payload = buildJsonObject {
+      put("videoId", videoId)
+      put("contentCheckOk", true)
+      put("racyCheckOk", true)
+    }
+    val startedAt = System.currentTimeMillis()
+    val player = try {
+      innerTubeClient.postJson("/player", payload, client = InnerTubeClient.Client.VISION_OS, useGapis = true)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(
+        Tag,
+        "resolveForDownload: VISIONOS direct /player failed after ${System.currentTimeMillis() - startedAt}ms: " +
+          "${e::class.simpleName}: ${e.message}",
+      )
+      return null
+    }
+    if (!player.isPlayable()) {
+      Log.w(
+        Tag,
+        "resolveForDownload: VISIONOS direct unplayable: status=${player.obj("playabilityStatus")?.stringOrNull("status")} " +
+          "reason=${player.playabilityReason()}",
+      )
+      return null
+    }
+    val streamingData = player.obj("streamingData")
+    val adaptive = streamingData?.array("adaptiveFormats").orEmpty()
+      .mapNotNull { it as? JsonObject }
+      .mapNotNull(::parseFormat)
+    val durationMs = (player.obj("videoDetails")?.stringOrNull("lengthSeconds")?.toLongOrNull() ?: 0L) * 1000L
+    val headers = YoutubePlaybackHeaders.asMap()
+    val audio = pickAudio(
+      adaptive.filter { it.kind == Kind.Audio && it.url.isNotBlank() && it.toSegmentBase() != null },
+      request.preferredAudioTrackId,
+    )
+    if (audio == null) {
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 无可用音轨(audio=${adaptive.count { it.kind == Kind.Audio }})")
+      return null
+    }
+    if (audioOnly) {
+      Log.i(
+        Tag,
+        "resolveForDownload: VISIONOS direct ok videoId=$videoId audioOnly itag=${audio.itag} codec=${audio.codecs}",
+      )
+      return ResolvedDownload(
+        videoId = videoId,
+        cid = 0L,
+        title = request.title,
+        coverUrl = request.coverUrl,
+        durationMs = durationMs,
+        qualityLabel = "音频",
+        video = null,
+        audio = audio.toDownloadPart(),
+        headers = headers,
+      )
+    }
+    if (preferMuxed) {
+      val muxedCandidates = streamingData?.array("formats").orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .mapNotNull(::parseFormat)
+        .filter { it.kind == Kind.Video && it.combined && it.url.isNotBlank() && it.height > 0 }
+      val cap = maxHeight ?: 720
+      val muxed = muxedCandidates
+        .let { list -> list.filter { it.height <= cap }.maxByOrNull { it.height } ?: list.maxByOrNull { it.height } }
+      if (muxed != null) {
+        Log.i(
+          Tag,
+          "resolveForDownload: VISIONOS direct ok(muxed) videoId=$videoId ${muxed.height}p itag=${muxed.itag} codec=${muxed.codecs}",
+        )
+        return ResolvedDownload(
+          videoId = videoId,
+          cid = 0L,
+          title = request.title,
+          coverUrl = request.coverUrl,
+          durationMs = durationMs,
+          qualityLabel = "${muxed.height}p",
+          muxed = muxed.toDownloadPart(),
+          headers = headers,
+        )
+      }
+      Log.w(Tag, "resolveForDownload: VISIONOS direct 无 progressive muxed 流,退化为 video-only+audio")
+    }
+    val effectiveMaxHeight = if (preferMuxed) (maxHeight ?: 720) else maxHeight
+    val codecPreference = appSettingsStore?.settings?.first()?.youtubePlaybackCodecPreference
+      ?: YoutubeCodecPreference.Auto
+    val videoComparator = compareBy<ParsedFormat> { it.height }
+      .thenByDescending { codecRank(it.codecKey, codecPreference) }
+      .thenBy { it.bitrate }
+    val rawVideoCandidates = adaptive.filter {
+      it.kind == Kind.Video && !it.combined && it.url.isNotBlank() && it.height > 0 && it.toSegmentBase() != null
+    }
+    val video = rawVideoCandidates
+      .let { list ->
+        list.filter { effectiveMaxHeight == null || it.height <= effectiveMaxHeight }.maxWithOrNull(videoComparator)
+          ?: list.maxWithOrNull(videoComparator)
+      }
+      ?: run {
+        Log.w(Tag, "resolveForDownload: VISIONOS direct 无可用视频轨(video=${rawVideoCandidates.size})")
+        return null
+      }
+    Log.i(
+      Tag,
+      "resolveForDownload: VISIONOS direct ok videoId=$videoId video=${video.height}p itag=${video.itag} " +
+        "codec=${video.codecs} audio=${audio.itag} codec=${audio.codecs} dur=${durationMs}ms",
+    )
+    return ResolvedDownload(
+      videoId = videoId,
+      cid = 0L,
+      title = request.title,
+      coverUrl = request.coverUrl,
+      durationMs = durationMs,
+      qualityLabel = "${video.height}p",
+      video = video.toDownloadPart(),
+      audio = audio.toDownloadPart(),
+      headers = headers,
+    )
+  }
+
+  private fun ParsedFormat.toDownloadPart(): ResolvedPart = ResolvedPart(
+    url = url,
+    mimeType = mimeType,
+    codecs = codecs,
+    width = width,
+    height = height,
+    initRange = initRange.ifBlank { null },
+    mediaStartOffset = indexRange.substringBefore("-").trim().toLongOrNull() ?: 0L,
+  )
 
   /** raw adaptive JSON → SABR [SabrFormatId](itag/lastModified/xtags 来自 raw 字段,height 显式传)。 */
   private fun rawToSabrFormatId(raw: JsonObject, height: Int): SabrFormatId = SabrFormatId(
@@ -2629,6 +2823,8 @@ class YoutubePlaybackResolver(
     /** body 里解出的选定档;解不出(YouTube proto 演进)时为 null → 用我们 /player 阶梯的默认档。 */
     val audioFormatId: SabrProto.FormatIdLite?,
     val videoFormatId: SabrProto.FormatIdLite?,
+    /** body field 2 selectedFormatIds 全量（材料会话实际绑定的格式集合，臂 D 用来对齐 served 档）。 */
+    val selectedFormatIds: List<SabrProto.FormatIdLite> = emptyList(),
     /**
      * 2026-09-20(A2 形状对齐):材料 body 里 client_abr_state 的原始字节,透传进会话 →
      * 请求时作为本请求 f1 之前的一份发出(protobuf 合并 ⇒ 我们的实时值覆盖标量、材料独有的
@@ -2671,28 +2867,31 @@ class YoutubePlaybackResolver(
     harvestProbes[videoId]?.let { prev ->
       if (now - prev.atMs < HARVEST_RETRY_WINDOW_MS) {
         val cached = prev.material
-        if (cached != null && allowReuse) {
+        // 臂 B 仍按 P11-208 复用 token；臂 D 的整份材料绑播放位置，只在同一 startMs 时复用；
+        // 位置不同/上次无材料则重新采集（而不是直接回 null 落回 solver——dev.r2445 重试即因此 abort）。
+        val samePositionForArmD = prev.startMs == startMs
+        if (cached != null && (allowReuse || samePositionForArmD)) {
           Log.i(
             Tag,
             "P11-208 harvest: $videoId 复用 ${now - prev.atMs}ms 前采到的材料" +
               "(poToken=${cached.poTokenBytes.size}B ustreamerCfg=${cached.ustreamerConfigBytes.size}B " +
-              "cpn=${cached.cpn})→ 不重复采集(防风控,P11-118g 窗 ${HARVEST_RETRY_WINDOW_MS}ms)",
+              "cpn=${cached.cpn} startMs=${prev.startMs})→ 不重复采集(防风控,P11-118g 窗 ${HARVEST_RETRY_WINDOW_MS}ms)",
           )
           return cached
         }
-        val noReuseReason =
-          if (cached != null) "但本臂不复用材料(P11-208:只有臂 B 复用 token)→ 回退自造材料"
-          else "但上次没有可用材料 → 回退自造材料"
+        val reason =
+          if (cached != null) "但材料绑定的 startMs=${prev.startMs} 与本次 ${startMs} 不同 → 重新采集"
+          else "上次没有可用材料 → 重新采集"
         Log.i(
           Tag,
-          "P11-118 harvest: $videoId 刚采集过(${now - prev.atMs}ms 前,窗口 ${HARVEST_RETRY_WINDOW_MS}ms)" + noReuseReason,
+          "P11-118 harvest: $videoId 刚采集过(${now - prev.atMs}ms 前,窗口 ${HARVEST_RETRY_WINDOW_MS}ms)$reason",
         )
-        return null
+      } else {
+        Log.i(Tag, "P11-118 harvest: $videoId 上次采集已 ${now - prev.atMs}ms(超窗口)→ 重新采集")
       }
-      Log.i(Tag, "P11-118 harvest: $videoId 上次采集已 ${now - prev.atMs}ms(超窗口)→ 重新采集")
     }
     // 占位:采集期间与「采集到但材料不可用」的失败分支都靠它保留节流(与 P11-118g 同口径)。
-    harvestProbes[videoId] = HarvestProbe(now, null)
+    harvestProbes[videoId] = HarvestProbe(now, null, startMs)
     val t0 = System.currentTimeMillis()
     // P11-126:把 harvest 的两层超时收敛进剩余预算——原来 40s+30s 是硬编码,与外层起播预算完全
     // 互不感知(真机 09-19:harvest 冷启烧到一半外层 30s 到期,整条 launch 被取消)。
@@ -2804,7 +3003,8 @@ class YoutubePlaybackResolver(
     )
     val material = HarvestMaterial(
       base, cpn, decoded.poToken, decoded.ustreamerConfig,
-      decoded.audioFormatId, decoded.videoFormatId, decoded.clientAbrStateRaw, decoded.clientInfoRaw,
+      decoded.audioFormatId, decoded.videoFormatId, decoded.selectedFormatIds,
+      decoded.clientAbrStateRaw, decoded.clientInfoRaw,
     )
     // 2026-09-20(补 P11-118c 判别实验):材料**解得出**时也把这份原始捕获存下来。此前 `cap` 只在
     // 「解不出材料」的三个失败分支里被 replay 取证,成功那份直接丢掉 —— 于是「会话建起来了、却在
@@ -2813,7 +3013,7 @@ class YoutubePlaybackResolver(
     // P11-208:把材料**本身**入窗(此前只存时间戳,材料当场丢)⇒ 45s 内的下一次 attempt 复用这枚
     // 页面 token,不再回落自铸。桩硬闸(上面那条 <MIN_USABLE_HARVEST_PO_TOKEN_BYTES)在写之前,
     // 故缓存里只有真 token。
-    harvestProbes[videoId] = HarvestProbe(now, material)
+    harvestProbes[videoId] = HarvestProbe(now, material, startMs)
     return material
   }
 
@@ -2983,11 +3183,14 @@ class YoutubePlaybackResolver(
     deadlineMs: Long = 0L,
     /** P11-145:token 臂(0=自铸 / 1=harvest 页铸 / 2=pot-less),由 [SabrStreamRegistry.nextWebSabrTokenArm] 轮换。 */
     tokenArm: Int = 0,
+    /** P11-377: PipePipe 路径——/player 用 MWEB client（clientName=2 + MWEB UA + MWEB SABR ClientInfo）。 */
+    useMweb: Boolean = false,
   ): Pair<PlaybackInfo, String>? {
     if (poToken == null) {
       Log.w(Tag, "WEB-SABR: no poToken → abort")
       return null
     }
+    val playerClient = if (useMweb) InnerTubeClient.Client.MWEB else InnerTubeClient.Client.WEB
     // ── P11-146(历史复盘后重构):**四臂**,把「历史证明能播的基底」和「新修的 C1」一起放回轮换 ──
     // 复盘(docs/youtube-web-sabr.md §5.9.7,全部有日志):
     //   当天能播的两场 r1992(status=1 ×10 / 媒体块 35)、r2002(status=1 ×100 / 媒体块 115)
@@ -3046,14 +3249,14 @@ class YoutubePlaybackResolver(
     // 保留 `forceOkHttp=true`(单变量:它让 /player 走唯一真带 Cookie/UA 的传输,且不再经 WebView)。
     Log.i(
       Tag,
-      "WEB-SABR identity: mobile=true osName=${innerTubeClient.sabrClientInfo().osName ?: "?"} " +
+      "WEB-SABR identity: client=$playerClient mobile=${!useMweb} osName=${if (useMweb) "MWEB" else innerTubeClient.sabrClientInfo().osName ?: "?"} " +
         "visitor=${innerTubeClient.currentVisitorData().take(24)} " +
         "cookie=${innerTubeClient.currentSessionCookies().length}B " +
-        "ua=${InnerTubeClient.Client.WEB.userAgent.take(40)} forceOkHttp=true",
+        "ua=${playerClient.userAgent.take(40)} forceOkHttp=true",
     )
     val player = runCatchingCancellable {
       postPlayer(
-        videoId, InnerTubeClient.Client.WEB, poToken, signatureTimestamp,
+        videoId, playerClient, poToken, signatureTimestamp,
         // P11-127:四个 override 全撤(桌面身份下线),/player 用会话默认的移动身份。
         contextOverride = null,
         cookieOverride = null,
@@ -3063,7 +3266,7 @@ class YoutubePlaybackResolver(
       )
     }.getOrNull()
     if (player == null) {
-      Log.w(Tag, "WEB-SABR: WEB /player failed → abort")
+      Log.w(Tag, "WEB-SABR: ${playerClient.name} /player failed → abort")
       return null
     }
     val status = player.obj("playabilityStatus")?.stringOrNull("status")
@@ -3113,6 +3316,31 @@ class YoutubePlaybackResolver(
     if (firstVideo == null || firstAudio == null) {
       Log.w(Tag, "WEB-SABR: missing streams(video=${firstVideo != null} audio=${firstAudio != null})→ abort")
       return null
+    }
+    // P11-376: 臂 D 材料会话只服务浏览器那一场绑定的格式。按 harvest 材料里的 videoFormatId(优先) /
+    // audioFormatId / selectedFormatIds 选出真实 served 的原始轨，把臂 D 的会话和清单收窄到它——
+    // dev.r2445 实测服务端只推 251/399，而我们请求 140/244 导致全部 MEDIA 被 whitelist 丢弃、6 次重试终态 evict。
+    val materialVideoRaw: JsonObject? = sessionMaterial?.let { m ->
+      val ids = linkedSetOf<Int>()
+      m.videoFormatId?.let { ids += it.itag }
+      m.selectedFormatIds.forEach { ids += it.itag }
+      ids.firstNotNullOfOrNull { id -> videoRaws.firstOrNull { (it.intOrNull("itag") ?: 0) == id } }
+    }
+    val materialAudioRaw: JsonObject? = sessionMaterial?.let { m ->
+      val ids = linkedSetOf<Int>()
+      m.audioFormatId?.let { ids += it.itag }
+      m.selectedFormatIds.forEach { ids += it.itag }
+      ids.firstNotNullOfOrNull { id -> audioRaws.firstOrNull { (it.intOrNull("itag") ?: 0) == id } }
+    }
+    if (sessionMaterial != null) {
+      Log.i(
+        Tag,
+        "WEB-SABR 臂D served 格式对齐: materialVideoId=${sessionMaterial.videoFormatId?.itag} " +
+          "materialAudioId=${sessionMaterial.audioFormatId?.itag} " +
+          "selected=${sessionMaterial.selectedFormatIds.map { it.itag }} → " +
+          "videoRaw=${materialVideoRaw?.intOrNull("itag") ?: "ladder-default"} " +
+          "audioRaw=${materialAudioRaw?.intOrNull("itag") ?: "ladder-default"}",
+      )
     }
     // n-decrypt(yt-dlp solver;无 n 参数则跳过;transform 失败即 abort——未 transform POST 必 403)
     // **臂 D(材料 URL)整段跳过**——那份 URL 的 n 已由浏览器 WASM transform 过,且 solver 失败会
@@ -3189,7 +3417,11 @@ class YoutubePlaybackResolver(
     // `video=null` → 重新 BUFFERING、pos 卡 0、duration 读成 Long.MIN → 判 ENDED → 看门狗 auto-retry
     // ⇒ **重载**。对照组(同日干净 visionOS 会话)从未出现这套 `0x0/tracks changed/ENDED` 模式。
     // 材料里真正不可替代的是 poToken/ustreamerConfig/cpn/URL,formatId 只是请求默认档(P11-29:token 不绑 itag)。
-    val vFmt = rawToSabrFormatId(firstVideo, firstVideo.intOrNull("height") ?: 0)
+    // P11-376: 臂 D 用材料绑定的 served 视频/音频档作为会话默认档（并在会话清单里只保留 served 视频档）；
+    // 其余臂仍按原阶梯选档。否则材料会话请求 140/244 时服务端只推 251/399，所有媒体被当作未请求格式丢弃。
+    val materialVideoFmt = materialVideoRaw?.let { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) }
+    val materialAudioFmt = materialAudioRaw?.let { rawToSabrFormatId(it, 0) }
+    val vFmt = materialVideoFmt ?: rawToSabrFormatId(firstVideo, firstVideo.intOrNull("height") ?: 0)
     // P11-119:音轨切换——消费 preferredAudioTrackId。此前 WEB-SABR 路径**完全不消费**它
     // (只有「缓存会话复用」那条老路会换 audioFormatId),而这条路每次重建会话 ⇒ 切轨恒不生效
     // (r1962 真机:点选中文轨后 `audio switch` 一次都没打)。
@@ -3201,7 +3433,15 @@ class YoutubePlaybackResolver(
           "→ audio=itag${preferredAudio.formatId.itag}",
       )
     }
-    val aFmt = preferredAudio?.formatId ?: rawToSabrFormatId(firstAudio, 0)
+    val aFmt = materialAudioFmt ?: preferredAudio?.formatId ?: rawToSabrFormatId(firstAudio, 0)
+    val sessionAudioTracks = if (sessionMaterial != null && materialAudioFmt != null) {
+      sabrAudioTracks.filter { it.formatId.itag == materialAudioFmt.itag }.ifEmpty { sabrAudioTracks }
+    } else {
+      sabrAudioTracks
+    }
+    // P11-377: Pipe 路径 SABR ClientInfo 用 MWEB(clientName=2,对齐 PipePipe buildClientInfo)，
+    // 其余路径保持 WEB(clientName=1)。
+    val sessionClientInfo = if (useMweb) innerTubeClient.mwebSabrClientInfo() else innerTubeClient.sabrClientInfo()
     // P11-146:臂 D = 完整材料会话(fromSabrBytes,历史能播基底);其余三臂 = 自造会话
     // (臂 B 用 poTokenBytesOverride 直传 harvest 页 token 的原始字节,免 base64 往返;
     //  臂 C 的 poToken 为 ""(blank → ByteArray(0));臂 A 走 poToken 字符串解码)。
@@ -3209,15 +3449,19 @@ class YoutubePlaybackResolver(
       sessionMaterial.baseSabrUrl,
       sessionMaterial.poTokenBytes,
       sessionMaterial.ustreamerConfigBytes,
-      innerTubeClient.sabrClientInfo(),
+      sessionClientInfo,
       aFmt, vFmt,
-      userAgent = InnerTubeClient.Client.WEB.userAgent,
+      userAgent = playerClient.userAgent,
       // SABR POST 不带 HTTP Cookie/X-Goog-Visitor-Id(P11-107 HAR 实锤,FreeTube 同款)。
       cookieHeader = "",
       visitorData = "",
       cpn = sessionMaterial.cpn,
-      videoFormats = videoRaws.map { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) },
-      audioTracks = sabrAudioTracks,
+      videoFormats = if (materialVideoFmt != null) {
+        listOf(materialVideoFmt)
+      } else {
+        videoRaws.map { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) }
+      },
+      audioTracks = sessionAudioTracks,
       leadingClientAbrStateBytes = sessionMaterial.clientAbrStateRaw,
       leadingClientInfoBytes = sessionMaterial.clientInfoRaw,
     ) else SabrSession.fromSabrData(
@@ -3226,9 +3470,9 @@ class YoutubePlaybackResolver(
       // 把 content-bound(videoId 绑定)token 放进 sabrData,`SabrSchemePlugin` 再
       // `base64ToU8(sabrData.poToken)` 进 streamerContext.poToken。
       sabrUrl, poToken, sd.ustreamerCfgB64,
-      innerTubeClient.sabrClientInfo(),
+      sessionClientInfo,
       aFmt, vFmt,
-      userAgent = InnerTubeClient.Client.WEB.userAgent,
+      userAgent = playerClient.userAgent,
       // P11-107(HAR 实锤):FreeTube 的 SABR POST **不带 HTTP Cookie/X-Goog-Visitor-Id**——身份全在
       // protobuf body(playbackCookie/poToken/streamerContext),HTTP 层只有桌面 UA + Origin/Referer。
       // P11-101/r1924 时代"补 cookie/visitor"是旧 token 链(create 挑战+PoTokenWebView)时代的结论,

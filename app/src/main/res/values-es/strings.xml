@@ -688,7 +688,12 @@
     <string name="settings_webdav_item_piped">Configuración de Piped</string>
     <string name="settings_webdav_item_watched">Lista de vistos</string>
     <string name="settings_webdav_item_biliaccount">Cuenta de Bilibili</string>
+    <string name="settings_webdav_item_youtubeaccount">Cuenta de YouTube</string>
     <string name="settings_webdav_item_iptv">Configuración de IPTV</string>
+    <string name="settings_youtube_account_title">Inicio de sesión de YouTube</string>
+    <string name="settings_youtube_account_description">Inicia sesión en YouTube mediante WebView; la sesión se usa cuando la reproducción anónima está bloqueada. Se recomienda una cuenta secundaria.</string>
+    <string name="youtube_login_fetching_token">Sesión iniciada, obteniendo el token de reproducción…</string>
+    <string name="youtube_login_failed">No se pudo obtener la sesión de YouTube</string>
     <string name="settings_webdav_item_tvbox">Configuración de TVBox</string>
     <string name="settings_webdav_item_logs">Registro</string>
     <string name="settings_webdav_start_backup">Iniciar copia</string>

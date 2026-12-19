@@ -77,6 +77,9 @@ class SettingsActivity : ComponentActivity() {
         BiliMobileTheme(appSettings.homeThemeVariant, appSettings.appearanceMode) {
         Surface(modifier = Modifier.fillMaxSize().statusBarsPadding(), color = MaterialTheme.colorScheme.background) {
           val session by appContainer.sessionStore.session.collectAsState(initial = UserSession())
+          val youtubeAccount by appContainer.youtubeAccountStore.account.collectAsState(
+            initial = com.kirin.mt.core.youtube.YoutubeAccount(),
+          )
           var followScreen by remember { mutableStateOf<FollowManageKind?>(null) }
           var showLogs by remember { mutableStateOf(false) }
           var showDownloads by remember { mutableStateOf(false) }
@@ -157,6 +160,13 @@ class SettingsActivity : ComponentActivity() {
                 apkInstaller = appContainer.apkInstaller,
                 sessionStore = appContainer.sessionStore,
                 authRepository = appContainer.authRepository,
+                youtubeAccount = youtubeAccount,
+                onYoutubeLogin = {
+                  com.kirin.mt.ui.settings.YoutubeLoginActivity.start(this@SettingsActivity)
+                },
+                onYoutubeLogout = {
+                  scope.launch { com.kirin.mt.core.youtube.clearYoutubeAccount(appContainer.youtubeAccountStore) }
+                },
                 onOpenFollows = { followScreen = it },
                 onLogin = { startActivity(android.content.Intent(this@SettingsActivity, LoginActivity::class.java)) },
                 onOpenLogs = { showLogs = true },

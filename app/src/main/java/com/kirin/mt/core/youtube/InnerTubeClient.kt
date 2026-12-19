@@ -7,6 +7,7 @@ import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -36,6 +37,8 @@ class InnerTubeClient(
   private val jsExecutor: YoutubeJsExecutor? = null,
   /** 可选：真实浏览器会话 WebView（方案 A，对齐 FreeTubeAndroid 主 WebView）。/player 走它 + 用它的真实 visitorData/cookie。 */
   private val browserSession: YoutubeBrowserSession? = null,
+  /** 可选：YouTube 登录态（cookie + SAPISIDHASH）。登录时所有 InnerTube 请求优先走已登录身份。 */
+  private val accountStore: YoutubeAccountStore? = null,
 ) {
   private val json = Json {
     ignoreUnknownKeys = true
@@ -89,6 +92,19 @@ class InnerTubeClient(
     // 仅 /player 走 WebView 时强制浏览器会话引导；feed 的 /browse、/search 等走快路径，
     // 避免冷启动 WebView 引导吃掉 feed 4s 预算（真机 alpha.94 feed 全超时根因）。
     ensureRealSessionData(requireBrowserSession = viaWebView)
+    val account = currentYoutubeAccount()
+    // 已登录时：长 visitorData 优先（cookie 里若是 11 位短 VISITOR_INFO1_LIVE 不可用，回退 sw.js_data 真实 visitorData）。
+    val accountVisitor = account?.let { it.visitorData ?: currentVisitorData() }
+    val effectiveVisitor = when {
+      account != null -> accountVisitor ?: currentVisitorData()
+      visitorOverride != null -> visitorOverride
+      else -> currentVisitorData()
+    }
+    val effectiveCookie = when {
+      account != null -> YoutubeAuth.withVisitorCookie(account.cookie, effectiveVisitor)
+      cookieOverride != null -> cookieOverride
+      else -> currentSessionCookies()
+    }
     val body = buildJsonObject {
       // 业务字段在前，context 在后（youtubei.js 的 ...payload 后接 context）
       payload.forEach { (key, value) -> put(key, value) }
@@ -98,7 +114,13 @@ class InnerTubeClient(
       if (!poToken.isNullOrBlank()) {
         put("serviceIntegrityDimensions", buildJsonObject { put("poToken", poToken) })
       }
-      put("context", contextOverride ?: buildContext(client = client))
+      put(
+        "context",
+        contextOverride ?: buildContext(
+          client = client,
+          visitorDataOverride = if (contextOverride == null && account != null) effectiveVisitor else null,
+        ),
+      )
     }
 
     // 诊断:dump /player 请求体,确认 contentPoToken 真的在顶层 serviceIntegrityDimensions 里
@@ -112,6 +134,7 @@ class InnerTubeClient(
       Log.i(
         Tag,
         "postJson $endpoint client=$client viaWebView=$viaWebView " +
+          "account=${if (account != null) "logged" else "anon"} " +
           "poTokenArg=${if (poToken.isNullOrBlank()) "null" else "${poToken.length}B"} " +
           "bodySID=${if (sid == null) "ABSENT" else "present"} " +
           "bodySIDToken=${if (sidToken.isNullOrBlank()) "EMPTY" else "${sidToken.length}B"} " +
@@ -129,15 +152,30 @@ class InnerTubeClient(
     val url = "$base/${YoutubeConstants.ApiVersion}$endpoint" +
       "?key=${YoutubeConstants.ApiKey}&prettyPrint=false&alt=json"
 
+    // 已登录账号：补 SAPISIDHASH 授权头（对齐 PipePipe/yt-dlp 的已登录请求形态）。
+    val accountAuth = account?.let { YoutubeAuth.authorizationHeader(it.cookie) }.orEmpty()
+    val hasAccountAuth = account != null && accountAuth.isNotEmpty()
+
     // WEB/WEB_EMBEDDED /player 走 WebView 原生网络栈(Chromium)，对齐 FreeTubeAndroid 主 WebView。
     // OkHttp 直连被拦("The page needs to be reloaded")、FreeTubeAndroid 能过的根因是请求没走
     // 真实浏览器网络栈。ANDROID 客户端保持 OkHttp 直连(作为回退)。
     // 方案 A：优先走真实浏览器会话 WebView（真实页上下文 + 真实 cookie/TLS），否则回退 jsExecutor 壳。
     if (viaWebView && (client == Client.WEB || client == Client.WEB_EMBEDDED || client == Client.TVHTML5)) {
+      val webViewHeaders = buildWebViewHeaders(
+        client = client,
+        cookieOverride = cookieOverride,
+        visitorOverride = visitorOverride,
+        uaOverride = uaOverride,
+        // 已登录时把账号 Cookie（已配对当前长 visitorData）与 Authorization 一并交给 WebView 请求。
+        // WebView 的 fetch 不能带 Cookie 头，由 fetchViaWebView 写进 CookieManager 原生 cookie store。
+        accountCookie = if (account != null) effectiveCookie else null,
+        accountVisitor = if (account != null) effectiveVisitor else null,
+        authorization = if (hasAccountAuth) accountAuth else null,
+      )
       val text = if (browserSession != null) {
-        browserSession.fetchViaWebView(url, "POST", buildWebViewHeaders(client, cookieOverride, visitorOverride, uaOverride), body.toString())
+        browserSession.fetchViaWebView(url, "POST", webViewHeaders, body.toString(), syncCookies = account != null)
       } else {
-        jsExecutor?.fetchViaWebView(url, "POST", buildWebViewHeaders(client, cookieOverride, visitorOverride, uaOverride), body.toString())
+        jsExecutor?.fetchViaWebView(url, "POST", webViewHeaders, body.toString())
           ?: throw YoutubeApiException(0, "", "InnerTube $endpoint: no WebView available for viaWebView")
       }
       return@withContext runCatching { json.parseToJsonElement(text).jsonObject }
@@ -150,11 +188,20 @@ class InnerTubeClient(
       .header("Content-Type", "application/json")
       .header("User-Agent", uaOverride ?: client.userAgent)
       .header("Referer", YoutubeConstants.Referer)
-      .header("X-Goog-Visitor-Id", visitorOverride ?: currentVisitorData())
+      .header("X-Goog-Visitor-Id", effectiveVisitor)
       // PO token 生效前提：请求必须带与 visitorData 配对的 VISITOR_INFO1_LIVE cookie
       // （对齐 youtubei.js Session，cookie 值 == visitorData proto）。只有 visitorData、无配对
       // cookie → YouTube 无法把 token 绑定到真实会话 → adaptive URL 被剥空（§6.7 row 31）。
-      .header("Cookie", cookieOverride ?: currentSessionCookies())
+      .header("Cookie", effectiveCookie)
+    if (hasAccountAuth) {
+      requestBuilder.header("Authorization", accountAuth)
+      // GAPIS(googleapis.com) 带 X-Origin 会直接返回 HTTP 400(2026-12-19 TK 实测:
+      // xorigin -> 400、不带 -> 200;仅 www.youtube.com base 才加 X-Origin)。
+      if (!useGapis) {
+        requestBuilder.header("X-Origin", YoutubeConstants.Referer)
+      }
+    }
+    val loggedInFlag = if (account != null) "true" else "false"
     when (client) {
       Client.WEB, Client.WEB_EMBEDDED -> requestBuilder
         .header("X-Youtube-Client-Version", if (client == Client.WEB) currentClientVersion() else YoutubeConstants.WebEmbeddedClientVersion)
@@ -166,7 +213,7 @@ class InnerTubeClient(
         // (§6.8.1)。缺这些 WEB /player 更易被判"非真浏览器" → "The page needs to be reloaded"。
         .header("Sec-Fetch-Site", "same-origin")
         .header("Sec-Fetch-Mode", "cors")
-        .header("X-Youtube-Bootstrap-Logged-In", "false")
+        .header("X-Youtube-Bootstrap-Logged-In", loggedInFlag)
       Client.TVHTML5 -> requestBuilder
         .header("X-Youtube-Client-Version", YoutubeConstants.TvHtml5ClientVersion)
         .header("X-Youtube-Client-Name", YoutubeConstants.TvHtml5ClientNameId)
@@ -175,7 +222,7 @@ class InnerTubeClient(
         .header("Accept-Language", "*")
         .header("Sec-Fetch-Site", "same-origin")
         .header("Sec-Fetch-Mode", "cors")
-        .header("X-Youtube-Bootstrap-Logged-In", "false")
+        .header("X-Youtube-Bootstrap-Logged-In", loggedInFlag)
       Client.ANDROID -> requestBuilder
         .header("X-Goog-API-Format-Version", YoutubeConstants.AndroidGoogApiFormatVersion)
         .header("X-Youtube-Client-Version", YoutubeConstants.AndroidClientVersion)
@@ -183,6 +230,10 @@ class InnerTubeClient(
       Client.VISION_OS -> requestBuilder
         .header("X-Youtube-Client-Version", "1.02")
         .header("X-Youtube-Client-Name", "95")
+      Client.MWEB -> requestBuilder
+        .header("X-Youtube-Client-Version", currentClientVersion())
+        .header("X-Youtube-Client-Name", YoutubeConstants.MwebClientNameId)
+        .header("DNT", "1")
     }
 
     httpClient.newCall(requestBuilder.build()).execute().use { response ->
@@ -212,6 +263,8 @@ class InnerTubeClient(
    */
   suspend fun postVisionOsPlayerReload(videoId: String, reloadToken: String): JsonObject = withContext(Dispatchers.IO) {
     ensureRealSessionData(requireBrowserSession = true)
+    val account = currentYoutubeAccount()
+    val accountVisitor = account?.let { it.visitorData ?: currentVisitorData() }
     val cpn = randomCpn16()
     val body = buildJsonObject {
       put("videoId", videoId)
@@ -232,7 +285,7 @@ class InnerTubeClient(
           )
         },
       )
-      put("context", buildContext(client = Client.VISION_OS))
+      put("context", buildContext(client = Client.VISION_OS, visitorDataOverride = accountVisitor))
     }
     Log.i(
       Tag,
@@ -240,13 +293,23 @@ class InnerTubeClient(
     )
     val url = "${YoutubeConstants.InnerTubeGapisBase}/${YoutubeConstants.ApiVersion}/player" +
       "?key=${YoutubeConstants.ApiKey}&prettyPrint=false&alt=json&id=$videoId"
-    val request = Request.Builder()
+    val requestBuilder = Request.Builder()
       .url(url)
       .post(body.toString().toRequestBody(JsonMediaType))
       .header("Content-Type", "application/json")
       .header("User-Agent", Client.VISION_OS.userAgent)
-      .header("X-Goog-Visitor-Id", currentVisitorData())
-      .build()
+      .header("X-Goog-Visitor-Id", accountVisitor ?: currentVisitorData())
+    if (account != null) {
+      requestBuilder.header(
+        "Cookie",
+        YoutubeAuth.withVisitorCookie(account.cookie, accountVisitor ?: currentVisitorData()),
+      )
+      // GAPIS base 不能带 X-Origin(TK 实测 HTTP 400),只带 Authorization。
+      YoutubeAuth.authorizationHeader(account.cookie)?.let {
+        requestBuilder.header("Authorization", it)
+      }
+    }
+    val request = requestBuilder.build()
     httpClient.newCall(request).execute().use { response ->
       val text = response.body?.string().orEmpty()
       if (!response.isSuccessful) {
@@ -431,7 +494,9 @@ class InnerTubeClient(
     ANDROID,
     TVHTML5,
     // Phase 2 取证:visionOS native 客户端(NewPipe SABR getInfo 用的 client,对齐 ofVisionOsClient)。
-    VISION_OS;
+    VISION_OS,
+    // P11-377: PipePipe 登录态默认 client(MWEB) —— X-YouTube-Client-Name=2 + iPad Safari UA。
+    MWEB;
 
     val userAgent: String
       get() = when (this) {
@@ -442,10 +507,11 @@ class InnerTubeClient(
         TVHTML5 -> YoutubeConstants.TvHtml5UserAgent
         // visionOS native UA(对齐 NewPipe getVisionOsUserAgent())。
         VISION_OS -> "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; ${YoutubeContentLocale.gl})"
+        MWEB -> YoutubeConstants.MwebUserAgent
       }
   }
 
-  private fun buildContext(client: Client = Client.WEB): JsonObject {
+  private fun buildContext(client: Client = Client.WEB, visitorDataOverride: String? = null): JsonObject {
     return buildJsonObject {
       put(
         "client",
@@ -532,8 +598,19 @@ class InnerTubeClient(
               put("osName", "visionOS")
               put("osVersion", "25.6.0.23O471")
             }
+            // P11-377: PipePipe 登录态 MWEB context(对齐 PipePipe prepareJsonPlayerBuilder：
+            // utcOffsetMinutes/timeZone/hl/gl/userAgent/clientName/clientVersion 最小集合)。
+            Client.MWEB -> {
+              put("clientName", YoutubeConstants.MwebClientName)
+              put("clientVersion", currentClientVersion())
+              put("hl", YoutubeContentLocale.hl)
+              put("gl", YoutubeContentLocale.gl)
+              put("userAgent", YoutubeConstants.MwebUserAgent)
+              put("utcOffsetMinutes", 0)
+              put("timeZone", "UTC")
+            }
           }
-          put("visitorData", currentVisitorData())
+          put("visitorData", visitorDataOverride ?: currentVisitorData())
         },
       )
       put(
@@ -573,6 +650,9 @@ class InnerTubeClient(
     cookieOverride: String? = null,
     visitorOverride: String? = null,
     uaOverride: String? = null,
+    accountCookie: String? = null,
+    accountVisitor: String? = null,
+    authorization: String? = null,
   ): Map<String, String> {
     val clientNameId = when (client) {
       Client.WEB -> YoutubeConstants.ClientNameId
@@ -580,6 +660,7 @@ class InnerTubeClient(
       Client.ANDROID -> "30"
       Client.TVHTML5 -> YoutubeConstants.TvHtml5ClientNameId
       Client.VISION_OS -> "95"
+      Client.MWEB -> YoutubeConstants.MwebClientNameId
     }
     val clientVersion = when (client) {
       Client.WEB -> currentClientVersion()
@@ -587,12 +668,14 @@ class InnerTubeClient(
       Client.ANDROID -> YoutubeConstants.AndroidClientVersion
       Client.TVHTML5 -> YoutubeConstants.TvHtml5ClientVersion
       Client.VISION_OS -> "1.02"
+      Client.MWEB -> currentClientVersion()
     }
+    val loggedIn = authorization != null
     val headers = mutableMapOf(
       "Content-Type" to "application/json",
       "User-Agent" to (uaOverride ?: client.userAgent),
       "Referer" to YoutubeConstants.Referer,
-      "X-Goog-Visitor-Id" to (visitorOverride ?: currentVisitorData()),
+      "X-Goog-Visitor-Id" to (accountVisitor ?: visitorOverride ?: currentVisitorData()),
       "X-Youtube-Client-Version" to clientVersion,
       "X-Youtube-Client-Name" to clientNameId,
       "Origin" to YoutubeConstants.Referer,
@@ -600,13 +683,26 @@ class InnerTubeClient(
       "Accept-Language" to "*",
       "Sec-Fetch-Site" to "same-origin",
       "Sec-Fetch-Mode" to "cors",
-      "X-Youtube-Bootstrap-Logged-In" to "false",
+      "X-Youtube-Bootstrap-Logged-In" to if (loggedIn) "true" else "false",
       // PO token 生效前提：/player 必须带与 visitorData 配对的 VISITOR_INFO1_LIVE cookie
       // （对齐 youtubei.js Session，cookie 值 == visitorData proto）。WebView cookie store 里是
       // botguard VM 页自己的不配对 cookie，须显式覆盖为会话 cookie（§6.7 row 31/32）。
-      "Cookie" to (cookieOverride ?: currentSessionCookies()),
+      "Cookie" to (accountCookie ?: cookieOverride ?: currentSessionCookies()),
     )
+    if (authorization != null) {
+      // WebView 原生网络栈 + 登录态：对齐 PipePipe/yt-dlp 的 WEB 已登录请求形态
+      // （Cookie + SAPISIDHASH Authorization + X-Origin；实测受限出口 WEB 登录可过 bot 闸）。
+      headers["Authorization"] = authorization
+      headers["X-Origin"] = YoutubeConstants.Referer
+      headers["DNT"] = "1"
+    }
     return headers
+  }
+
+  /** 当前已登录的 YouTube 账号（未登录/未配置返回 null）。 */
+  private suspend fun currentYoutubeAccount(): YoutubeAccount? {
+    val store = accountStore ?: return null
+    return runCatching { store.account.first() }.getOrNull()?.takeIf { it.isLoggedIn }
   }
 
   /** 当前 visitorData（真实会话优先，否则合成）。GenerateIT 需带它把 integrityToken 绑定到会话。 */
@@ -633,6 +729,19 @@ class InnerTubeClient(
   }
 
   /**
+   * harvest WebView 播种用 cookie：已登录时用账号 Cookie（VISITOR_INFO1_LIVE 替换为当前长
+   * visitorData 配对会话），否则沿用匿名会话 cookie。让 watch 页以登录态起播并发出 SABR POST。
+   */
+  suspend fun currentHarvestCookieHeader(): String {
+    val account = currentYoutubeAccount()
+    if (account != null) {
+      val visitor = account.visitorData ?: currentVisitorData()
+      return YoutubeAuth.withVisitorCookie(account.cookie, visitor)
+    }
+    return currentSessionCookies()
+  }
+
+  /**
    * SABR StreamerContext.ClientInfo（对齐 googlevideo `streamer_context.proto` ClientInfo）。
    * 用 sw.js_data 拉到的真实浏览器指纹字段（WEB 绑定，对齐 poToken 是 WEB challenge 铸的）。
    * clientName 用 X-Youtube-Client-Name 的数值（WEB=1）；clientFormFactor=UNKNOWN_FORM_FACTOR(0)。
@@ -655,6 +764,18 @@ class InnerTubeClient(
       timeZone = d?.timeZone,
     )
   }
+
+  /**
+   * P11-377: PipePipe MWEB 路径的 SABR StreamerContext.ClientInfo——对齐 PipePipe
+   * `YoutubeSabrRequestHelper.buildClientInfo`(clientName=2, clientVersion, en-US/US，其余留空)。
+   */
+  internal fun mwebSabrClientInfo(): com.kirin.mt.core.youtube.sabr.ClientInfoInput =
+    com.kirin.mt.core.youtube.sabr.ClientInfoInput(
+      clientName = YoutubeConstants.MwebClientNameId.toIntOrNull() ?: 2,
+      clientVersion = realSessionData?.clientVersion ?: YoutubeConstants.ClientVersion,
+      acceptLanguage = "${YoutubeContentLocale.hl}-${YoutubeContentLocale.gl}",
+      acceptRegion = YoutubeContentLocale.gl,
+    )
 
   /**
    * path C(NewPipe visionOS 取流):SABR StreamerContext 的 ClientInfo **必须用 visionOS 客户端**——

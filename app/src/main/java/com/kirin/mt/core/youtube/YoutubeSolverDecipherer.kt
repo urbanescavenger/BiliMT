@@ -103,10 +103,20 @@ class YoutubeSolverDecipherer(context: Context, private val executor: YoutubeJsE
       return null
     }
     val responses = (out["responses"] as? List<*>)?.mapNotNull { it as? JsonObject }
-    val data = responses?.firstOrNull { it["type"]?.jsonPrimitive?.contentOrNull == "result" }
-      ?.get("data") as? JsonObject
+    // 驱动固定按 [n, sig] 顺序发请求：必须认 responses[0]（n），不能拿第一个 type=result 的
+    // 元素——n 失败（type=error）时 sig 的空 data={} 也是 result，旧逻辑会误判成 challenges=0。
+    val nResp = responses?.getOrNull(0)
+    if (nResp?.get("type")?.jsonPrimitive?.contentOrNull == "error") {
+      Log.w(Tag, "solver: n error: ${nResp["error"]?.jsonPrimitive?.contentOrNull?.take(400)}")
+      return null
+    }
+    val data = nResp?.get("data") as? JsonObject
     if (data == null) {
-      Log.w(Tag, "solver: no result data: ${out.keys}")
+      Log.w(
+        Tag,
+        "solver: no n result data: types=${responses?.map { it["type"]?.jsonPrimitive?.contentOrNull }} " +
+          "keys=${out.keys}",
+      )
       return null
     }
     return data.entries.mapNotNull { (k, v) ->
@@ -135,9 +145,11 @@ class YoutubeSolverDecipherer(context: Context, private val executor: YoutubeJsE
       // 裸名(不含 youtube/ 前缀):ensureLoaded 统一 open("youtube/$asset")。
       // ⚠️ 首版把全路径写进本表再拼前缀 → assets.open("youtube/youtube/…") FileNotFound
       // → "solver asset missing"(07:44 r1919 真机实锤)。
-      "meriyah.min.js",
-      "astring.min.js",
-      "yt.solver.core.js",
+      // P11-377:换 yt-dlp/ejs 0.9.0(支持 tcl/plasma 变体);lib 先加载定义 window.lib,
+      // require shim 提供 meriyah/astring,core(CommonJS default 导出),最后 driver。
+      "yt.solver.lib.min.js",
+      "yt_solver_require.js",
+      "yt.solver.core.min.js",
       "yt_solver_driver.js",
     )
     private const val SolveTimeoutMs = 30_000L

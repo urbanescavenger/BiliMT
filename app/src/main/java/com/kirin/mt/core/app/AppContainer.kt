@@ -24,6 +24,7 @@ import com.kirin.mt.core.network.SpaceHttpSupport
 import com.kirin.mt.core.network.TvboxRepository
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.youtube.InnerTubeClient
+import com.kirin.mt.core.youtube.YoutubeAccountStore
 import com.kirin.mt.core.youtube.YoutubeBotGuard
 import com.kirin.mt.core.youtube.YoutubeBrowserSession
 import com.kirin.mt.core.youtube.YoutubeChannelStore
@@ -106,6 +107,7 @@ class AppContainer(context: Context) {
     keyStore = wbiKeyStore,
   )
   val youtubeChannelStore: YoutubeChannelStore = YoutubeChannelStore(appContext)
+  val youtubeAccountStore: YoutubeAccountStore = YoutubeAccountStore(appContext)
   val youtubePlaylistStore: YoutubePlaylistStore = YoutubePlaylistStore(appContext)
   val youtubeFeedCacheStore: YoutubeFeedCacheStore = YoutubeFeedCacheStore(appContext)
   val youtubeHistoryStore: YoutubeHistoryStore = YoutubeHistoryStore(appContext)
@@ -126,6 +128,8 @@ class AppContainer(context: Context) {
     jsExecutor = youtubeJsExecutor,
     // 方案 A：/player 优先走真实浏览器会话 WebView（真实页上下文 + 真实 cookie/TLS）。
     browserSession = youtubeBrowserSession,
+    // 可选 YouTube 登录态：登录时 /player 等 InnerTube 请求带 Cookie + SAPISIDHASH。
+    accountStore = youtubeAccountStore,
   )
   val youtubeBotGuard: YoutubeBotGuard = YoutubeBotGuard(
     executor = youtubeJsExecutor,
@@ -184,6 +188,7 @@ class AppContainer(context: Context) {
     pipedClient = pipedClient,
     appSettingsStore = appSettingsStore,
     sabrHarvester = youtubeSabrHarvester,
+    youtubeAccountStore = youtubeAccountStore,
   )
   // 播放进度本地存储:VideoRepository 用它给普通卡片合入观看进度条,PlaybackRepository 用它续播。
   val playbackProgressStore: PlaybackProgressStore = PlaybackProgressStore(appContext)
@@ -268,6 +273,7 @@ class AppContainer(context: Context) {
     json = json,
     settingsStore = appSettingsStore,
     sessionStore = sessionStore,
+    youtubeAccountStore = youtubeAccountStore,
   )
 
   // ── 视频下载管理器(离线播放) ──────────────────────────────────────────────
@@ -362,6 +368,24 @@ class AppContainer(context: Context) {
   }
 
   /**
+   * 每次 app 重启刷新 TVBox 站点配置与 IPTV 频道列表(远端推荐清单/m3u 会变):
+   * - TVBox 强制重拉 config(忽略 5min TTL),刷新后首搜即用最新站点;
+   * - IPTV 强制重拉 m3u 更新进程内缓存,后续直播页/播放器/判活扫描共用这份最新列表。
+   * fire-and-forget,失败静默(IPTV 保留同源旧缓存;未配置直接跳过)。
+   */
+  fun refreshTvboxAndIptvOnStartup() {
+    applicationScope.launch {
+      runCatching { tvboxRepository.refreshNow() }
+        .onFailure { error -> Log.w(LogTag, "tvbox startup refresh failed: ${error.message}") }
+    }
+    applicationScope.launch {
+      runCatching { iptvRepository.refresh() }
+        .onSuccess { count -> Log.i(LogTag, "iptv startup refresh ok: channels=$count") }
+        .onFailure { error -> Log.w(LogTag, "iptv startup refresh failed: ${error.message}") }
+    }
+  }
+
+  /**
    * 启动后台 IPTV 源判活扫描(见 docs/iptv-feasibility.md 三期):延迟 15s 避开冷启动
    * 图片/接口流量高峰,然后对多源频道廉价 m3u8 探活(约 50 MB/千频道,KB 级 GET),
    * 结果写 [iptvSourceProbeStore] 供 TV 列表/播放器活源前置复用。fire-and-forget:
@@ -406,8 +430,8 @@ class AppContainer(context: Context) {
   fun startYoutubeHarvestPrewarm() {
     applicationScope.launch {
       val priority = runCatching { appSettingsStore.settings.first().youtubeDeliveryPriority }.getOrNull()
-      if (priority != YoutubeDeliveryPriority.WebSabr) {
-        Log.i(LogTag, "youtube harvest prewarm skipped (priority=$priority,只有 WEB-SABR 优先档在关键路径上)")
+      if (priority != YoutubeDeliveryPriority.WebSabr && priority != YoutubeDeliveryPriority.Pipe) {
+        Log.i(LogTag, "youtube harvest prewarm skipped (priority=$priority,只有 WEB-SABR/Pipe 优先档在关键路径上)")
         return@launch
       }
       // P11-254:不再「进程启动 8s 就跑」——等 UI 真的上屏、启动那波首屏请求落地,再挑一个用户没在动

@@ -38,6 +38,7 @@ class UpdateDownloader(
     val temp = File(dir, "$safeName.tmp")
 
     if (target.exists() && target.length() == asset.size) {
+      Log.i(TAG, "download cache hit: name=${asset.name} bytes=${target.length()}")
       return@withContext target
     }
 

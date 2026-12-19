@@ -258,23 +258,18 @@ class YoutubeSabrHarvester(
     resumeRendering() // P11-118:上次采集后 onPause 过,这里恢复渲染/媒体
     // seed cookies:watch 播放器在 WebView 里发 /youtubei/v1/player 需要 VISITOR_INFO1_LIVE
     // 等会话 cookie(对齐 YoutubeJsExecutor.fetchViaWebView 的 CookieManager 写法)。
-    // 每次 harvest 重播一遍(会话 cookie 可能变化),长期存活 WebView 已有的真实 cookie 会叠加。
-    val cookies = innerTubeClient.currentSessionCookies()
+    // 已登录时用账号 Cookie（含长 visitorData 配对）；逐条写入 CookieManager（带 Domain=.youtube.com，
+    // www/m.youtube.com 两条腿共用），让受限出口的 watch 页也能以登录态起播并发出 SABR POST。
+    val cookies = innerTubeClient.currentHarvestCookieHeader()
+    val loggedIn = cookies.contains("LOGIN_INFO=")
     runCatching {
-      CookieManager.getInstance().setCookie(YoutubeConstants.Origin, cookies)
-      // P11-127:setCookie 写的是 **host-only** cookie,只对 www.youtube.com 生效;移动 UA 下
-      // watch 页 302 到 m.youtube.com,不补这一行移动腿一开局就没有 VISITOR_INFO1_LIVE 会话种子
-      // (桌面腿不受影响:host-only 不外溢)。
-      if (view.settings.userAgentString == YoutubeConstants.MobileUserAgent) {
-        CookieManager.getInstance().setCookie("https://m.youtube.com/", cookies)
-      }
-      CookieManager.getInstance().flush()
+      YoutubeAuth.applyCookieHeaderToWebView(cookies)
     }.onFailure { Log.w(Tag, "seed cookies failed: ${it.message}") }
     // alpha.49(顺序反转):watch 页唯一稳定捕获源(embed Error 153 config 拒不可解,已删)。
     // 锚定用 `t=<秒>`(SPA 起播位置参数;startMs=0 首播不锚定)。
     val watchT = if (startMs > 0) "&t=${startMs / 1000}" else ""
     YoutubeLoadProgress.emit(YoutubeLoadStep.HarvestWatch)
-    Log.i(Tag, "harvest: load watch videoId=$videoId startMs=$startMs${watchT} cookie=${cookies.length}B ua=${view.settings.userAgentString.take(40)} (webView=${if (reused) "reuse" else "rebuilt"})")
+    Log.i(Tag, "harvest: load watch videoId=$videoId startMs=$startMs${watchT} cookie=${cookies.length}B account=${if (loggedIn) "logged" else "anon"} ua=${view.settings.userAgentString.take(40)} (webView=${if (reused) "reuse" else "rebuilt"})")
     // P11-125:清空页面层取证(上一轮的 onPageFinished/错误计数不能带进本轮)。
     pageFinishedMs = 0L
     lastFinishedUrl = null

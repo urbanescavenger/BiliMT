@@ -1,5 +1,6 @@
 package com.kirin.mt.core.network
 
+import android.util.Log
 import com.kirin.mt.core.model.SourceTvbox
 import com.kirin.mt.core.model.TvboxEpisode
 import com.kirin.mt.core.model.TvboxLine
@@ -214,6 +215,38 @@ class TvboxRepository(
     }
 
   /**
+   * 进程启动时强制刷新一次 TVBox 配置(忽略 [ConfigTtlMs]):每次 app 重启都拿到远端最新站点
+   * (推荐清单随定时汇总更新),刷新后搜索直接命中新缓存。失败保留旧缓存/标失败,不抛错。
+   */
+  suspend fun refreshNow() {
+    val url = appSettingsStore.settings.first().tvboxConfigUrl.trim()
+    if (url.isEmpty()) {
+      statusFlow.value = TvboxSourceStatus.NotConfigured
+      Log.i(LogTag, "startup refresh skipped: url blank")
+      return
+    }
+    sitesMutex.withLock {
+      val started = System.currentTimeMillis()
+      val (sites, error) = fetchAndParseConfig(url)
+      if (sites == null) {
+        Log.w(LogTag, "startup refresh failed url=$url: ${error ?: "unknown"}")
+        if (cachedUrl != url || cachedSites.isEmpty()) {
+          statusFlow.value = TvboxSourceStatus.Failed(error ?: "加载失败")
+        }
+        return
+      }
+      cachedUrl = url
+      cachedSites = sites
+      cachedAtMs = System.currentTimeMillis()
+      statusFlow.value = TvboxSourceStatus.Ready(sites.size)
+      Log.i(
+        LogTag,
+        "startup refresh ok: sites=${sites.size} cost=${System.currentTimeMillis() - started}ms url=$url",
+      )
+    }
+  }
+
+  /**
    * 设置页保存校验:拉取指定 URL 并解析,返回可用站数(失败 -1)。URL 与当前配置一致时
    * 预热缓存,保存后首次搜索不重拉。
    */
@@ -342,6 +375,7 @@ class TvboxRepository(
   }
 
   private companion object {
+    const val LogTag = "BiliMT:Tvbox"
     val WHITESPACE_REGEX = Regex("\\s+")
     const val MaxMergedResults = 60
     const val MaxEpisodesPerLine = 500

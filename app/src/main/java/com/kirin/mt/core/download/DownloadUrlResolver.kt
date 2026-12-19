@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.first
  * 下载 URL 解析:统一 B站(DASH)与 YouTube(NewPipe 直链)的可下载直链解析。
  *
  * B站复用 [PlaybackRepository.getPlaybackInfo] 的 DASH video/audio 轨(带 baseUrl + segmentBase + headers)。
- * YouTube 走 [YoutubePlaybackResolver.resolveForDownload](NewPipe 已解密直链,避免不可下载的 sabr://)。
+ * YouTube 走 [YoutubePlaybackResolver.resolveForDownload](优先 VISIONOS 直链 `/player`,失败落 NewPipe 已解密直链,避免不可下载的 sabr://)。
  */
 class DownloadUrlResolver(
   private val playbackRepository: PlaybackRepository,

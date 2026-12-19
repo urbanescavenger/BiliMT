@@ -2,6 +2,12 @@
 
 ## 目录
 
+- [v4.0.1](#v401)
+- [v4.0.1-alpha.5](#v401-alpha5)
+- [v4.0.1-alpha.4](#v401-alpha4)
+- [v4.0.1-alpha.3](#v401-alpha3)
+- [v4.0.1-alpha.2](#v401-alpha2)
+- [v4.0.1-alpha.1](#v401-alpha1)
 - [v4.0.0](#v400)
 - [v4.0.0-alpha.13](#v400-alpha13)
 - [v4.0.0-alpha.12](#v400-alpha12)
@@ -478,6 +484,164 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.1
+
+**稳定版：YouTube 登录线打通 + 新增「Pipe 优先」播放路径（PipePipe 成熟登录链 + yt-dlp/ejs 0.9.0 solver）+ 下载/更新/备份修复。**
+本版整合 v4.0.1-alpha.1 ~ alpha.5，逐版本条目见下方 alpha 节。
+
+### 主线一：YouTube 登录与播放（alpha.3 ~ alpha.5）
+
+- **WebView 账号登录（alpha.3）**：TV/移动设置新增 YouTube 账号登录开关；WebView 登录检测 `LOGIN_INFO` + `SAPISID` 后立即可持久化；WebDAV 备份/还原新增「YouTube 账号」项（`bilitv/youtube_session.json`）。
+- **账号请求注入（alpha.3）**：InnerTube 请求带账号 `Cookie + Authorization(SAPISIDHASH/1P/3P) + X-Origin`；GAPIS 去 `X-Origin` 避免 400；登录态 visitorData 使用长 proto 并替换短 `VISITOR_INFO1_LIVE`（P11-369/370）。
+- **登录态优先 VISIONOS 直链（alpha.4）**：已登录时不再被默认「NewPipe 优先」跳过 VISIONOS 直链；WEB / harvest 通路补账号 Cookie/Authorization（P11-372~374）。
+- **新增「Pipe 优先」播放路径（alpha.5，P11-377）**：
+  - 设置 → 播放优先级新增「Pipe 优先」，完全复用 PipePipe 成熟登录方案。
+  - 新增 `Client.MWEB`（iPad Safari UA、`clientName=MWEB`、`X-YouTube-Client-Name: 2`、`DNT: 1`）与 MWEB SABR `ClientInfo`；登录态带 `Cookie + Authorization + X-Origin`。
+  - 自有 MWEB `/player` URL + 完整格式阶梯 + harvest 页面真 token + 新 solver 解 `n` + SABR 会话，不依赖材料 URL，不触发格式墙。
+  - yt-dlp/ejs solver 升级到 0.9.0（支持 `player-plasma-es6-tcl` 变体），新增 require shim 并修正 n 响应解析。
+  - 真机 dev.r2447 验证：`postJson /player client=MWEB ... account=logged` → `playable=OK`；`solver: ok challenges=1 nChanged=true`；`playerState=3(READY)`，480p 起播自动升档至 1440p / 2160p，全程无 `LOGIN_REQUIRED` / 格式墙。
+
+### 主线二：下载 / WebDAV / 更新（alpha.1 / alpha.2 / alpha.4）
+
+- **YouTube 下载解析修复（alpha.1，P11-360~362）**：`resolveForDownload` 优先复用 VISIONOS 直链，失败落 NewPipe `getInfo`；App 重启后台强制刷新 TVBox 配置与 IPTV 频道列表（忽略 TTL / 进程内缓存）。
+- **WebDAV 优化（alpha.2，P11-363/364）**：WebDAV 强制直连绕过系统代理；日志上传前 gzip 压缩。
+- **debug 更新下载竞态修复（alpha.4，P11-371）**：debug release 增加版本化 asset `BiliMT-dev.rN.apk` + 固定 asset；`UpdateManager` 按版本名选 asset、尺寸校验与状态日志；清缓存同时清 `filesDir/updates` 并重置更新状态。
+
+### 验证
+
+- 云编译：alpha.5 代码 run `50509691467`（`7ed37161`）通过；alpha.4 run `50497928883`、alpha.3 run `50464882430` 等均通过。
+- 真机：dev.r2447（Pipe 优先）日志 `logs_live_20261220_002203.log.gz` 验证端到端成功起播 2160p。
+
+---
+
+## v4.0.1-alpha.5
+
+**新增「Pipe 优先」播放路径（PipePipe 成熟登录链）+ yt-dlp/ejs 0.9.0 solver + WEB/harvest 登录态补全（P11-372 ~ P11-377）**
+
+### 新增「Pipe 优先」播放路径（P11-377）
+
+- 设置 → 播放优先级新增「Pipe 优先」选项。
+- 完全复用 PipePipe 成熟登录方案：
+  - 新增 `Client.MWEB`：iPad Safari UA、`clientName=MWEB`、`X-YouTube-Client-Name: 2`、`X-Youtube-Client-Version`、`DNT: 1`，登录态下带 `Cookie + Authorization(SAPISIDHASH) + X-Origin`。
+  - SABR `ClientInfo` 使用 MWEB（`clientName=2`）。
+  - 用自有 MWEB `/player` URL + 完整格式阶梯 + harvest 页面真 token + 新 solver 解 `n` + SABR 会话，不依赖 harvest 材料 URL，不触发材料格式墙。
+  - 跳过 VISIONOS 直连，避免受限出口上的 `LOGIN_REQUIRED` 空转。
+- 真机 dev.r2447 日志验证成功：
+  - `Pipe(MWEB) 优先 ... arm=B`
+  - `harvest: load watch ... account=logged` → 捕获真 token `87B`
+  - `postJson /player client=MWEB ... account=logged` → `playable=OK`
+  - `solver: ok challenges=1 nChanged=true` → `n transformed`
+  - `playerState=3(READY)`，480p 起播并自动升档到 1440p / 2160p，全程无 `LOGIN_REQUIRED` / 格式墙。
+
+### yt-dlp/ejs solver 升级到 0.9.0（P11-377）
+
+- 替换旧的 `meriyah + astring + yt.solver.core.js`，改用 yt-dlp/ejs 0.9.0 官方 release（`yt.solver.lib.min.js` + `yt.solver.core.min.js`，Unlicense），支持当前 `player-plasma-es6-tcl` 变体。
+- 新增 require shim 与 driver 的 `jsc.default` 适配；Kotlin 按 `responses[0]` 解析 n 并打印 solver error（修正旧逻辑在 n 报错时误取 sig 空 result 导致 `challenges=0`）。
+
+### WEB / harvest 登录态补全（P11-372 ~ P11-376）
+
+- **P11-372**：已登录时播放自动优先 VISIONOS 直链，不再被默认「NewPipe 优先」跳过登录态。
+- **P11-373**：WEB 通路补登录态——WebView 分支传递账号 Cookie / Authorization / `X-Origin` / `DNT` / `X-Youtube-Bootstrap-Logged-In: true`，并修正 Cookie 头逐条写入 CookieManager。
+- **P11-374**：harvest WebView 播种账号 Cookie（长 visitorData 配对），受限出口下 watch 页以登录态起播并采到真 token。
+- **P11-375 / P11-376**：新增 WEB 登录态臂 D（直接使用 harvest 完整材料，跳过 n-decrypt solver），对齐材料 served 格式并支持同位置材料复用；作为 Pipe 路径失败时的保留兜底/实验路径。
+
+## v4.0.1-alpha.4
+
+**YouTube 登录线打通（VISIONOS 登录态取流）+ debug 更新下载竞态修复（P11-368 ~ P11-371）**
+
+### YouTube 登录态 VISIONOS 打通
+
+- **登录 cookie 立即落盘（P11-368）**：检测到 `LOGIN_INFO` + `SAPISID` 后立刻保存到 `YoutubeAccountStore`（不再等 watch 页截 pot 或超时）；按返回键/`onDestroy` 兜底保存，避免用户截 pot 前退出导致登录态丢失。
+- **GAPIS 去掉 `X-Origin`（P11-369）**：登录态 VISIONOS `/player` 打 `googleapis.com` 带 `X-Origin` 会返回 HTTP 400；现仅 `www.youtube.com` base 带 `X-Origin`，GAPIS 只带 `Authorization`。
+- **登录态 visitorData 用长 proto（P11-370）**：WebView 登录 cookie 的 `VISITOR_INFO1_LIVE` 是 11 位短 ID（如 `xp6...`），不能当 visitorData proto 使用（短串会让 `/player` 返回 200 但 747B 错误包无流）；现在只接受 `Cg` 开头的长 proto，否则回退 `sw.js_data` 真实 visitorData，并把账号 cookie 的 `VISITOR_INFO1_LIVE` 替换为长 proto 以配对会话。
+- **真机验证（dev.r2440，`logs_live_20261219_181731.log`）**：`postJson /player client=VISION_OS ... account=logged` → `resolve ok: 360p` → `direct playback ready: arm=VISIONOS`，640x360 vp9 正常起播；无 400/747B/`LOGIN_REQUIRED`，登录态跨升级保持。
+- 匿名 VISIONOS 主链继续保留；登录态为「有登录优先登录、无登录匿名降级」。SABR / NewPipe 兜底链路暂未注入账号 cookie。
+
+### debug 更新下载竞态修复（P11-371）
+
+- **根因**：debug release 固定 asset `BiliMT-debug.apk` 每次 CI push 原地覆盖，下载 rN 途中 rN+1 编译完成导致 asset 被替换/大小错位；另外清缓存只清 `cacheDir`，`filesDir/updates` 旧包与更新状态未重置。
+- **CI**：debug release 新增版本化 asset `BiliMT-dev.rN.apk`（保留最近 3 个）+ 保留固定 `BiliMT-debug.apk`；上传顺序改为「版本化 asset → 固定 asset → 最后改 release notes」，消除 notes 已指向新版本但 asset 尚未上传的窗口。
+- **客户端**：`checkDebugLatest` 优先选文件名含 `versionName` 的版本化 asset；`UpdateManager` 补 `BiliMT:Update` 状态日志、`downloadedFile` 尺寸不符时回落 Available、清缓存后重置状态；`AppCacheManager` 清缓存同时清 `filesDir/updates` 并计入缓存大小；`UpdateDownloader` 缓存命中打日志。
+- 云编译 run `50474602243` 通过；更新下载/清缓存行为待真机验证。
+
+## v4.0.1-alpha.3
+
+**YouTube 账号登录（WebView）+ 登录态请求注入 + WebDAV 备份还原 YouTube 账号（P11-365 ~ P11-366）**
+
+### YouTube 账号登录（P11-365 ~ P11-366）
+
+- **入口**：TV「YouTube 设置」二级面板与移动端「YouTube 设置」分组新增「YouTube 账号登录」开关；打开后进入内置 WebView 登录，关闭即退出登录（清本地登录态 + WebView YouTube cookie）。
+- **登录流程**：移动 Chrome UA 打开 `youtube.com/signin`，轮询 CookieManager，出现 `LOGIN_INFO` + `SAPISID` 家族 cookie 判定登录成功；随后加载 watch 页，截 `googlevideo/videoplayback` 的 `pot` 参数作为 PO token。登录 UA 采用 PipePipe 同款 Android 10 Chrome/91，避免用常见 Pixel7/Chrome126 模拟 UA 被 Google 登录页判为机器人（首轮日志出现 reCAPTCHA 图片验证码打回）。
+- **请求注入**：`InnerTubeClient` 在已登录时对 `/player` 等 InnerTube 请求优先使用账号身份：带账号 `Cookie`、`Authorization: SAPISIDHASH/SAPISID1PHASH/SAPISID3PHASH`（对齐 yt-dlp/PipePipe，有 `DATASYNC_ID` 时带 `_u` 后缀）、`X-Origin`，并把 `X-Goog-Visitor-Id` 与 body context 的 visitorData 同步为账号 cookie 的 `VISITOR_INFO1_LIVE`；未登录保持原匿名链路，登录态作为匿名被 `LOGIN_REQUIRED` 拦截时的兜底/优先身份。
+- **日志**：新增 `BiliMT:YoutubeLogin` 页面跳转/主帧错误/登录 cookie 命中日志（只记 scheme+host+path，不记 query/cookie）。
+
+### WebDAV 备份还原新增「YouTube 账号」
+
+- 新增可选项 `YouTube 账号`：备份/还原 `bilitv/youtube_session.json`（登录 cookie + PO token），还原后写回 `YoutubeAccountStore` 并同步 WebView cookie；TV/移动选择弹窗均加入，默认不勾选（与 B站账号同为敏感登录态）。
+- 6 个 locale 文案补齐。
+
+### 判读与验证
+
+- 2026-12-19 上午匿名客户端全量 `LOGIN_REQUIRED` 窗口：TK/RAK 强制 IPv4 实测 VISIONOS/WEB/ANDROID/NewPipe 全挂，13:28 同节点同匿名流程恢复（媒体 Range GET 206）；判为 YouTube 临时灰度窗口，详见 `docs/youtube-anonymous-client-probe.md §10`。
+- 云编译 run `50464882430` 通过；真机 dev.r2434 日志（`logs_live_20261219_164158.log`）：16:39:54 `login cookie detected`，随后 16:41 VISIONOS direct `resolve ok: 480p` 起播成功。
+
+## v4.0.1-alpha.2
+
+**WebDAV 备份优化：强制直连绕过系统代理 + 日志 gzip 压缩（P11-363 ~ P11-364）**
+
+### WebDAV 强制直连，不再跟随系统代理（P11-363）
+
+- **问题**：WebDAV 使用共享的 `downloadHttpClient`，OkHttp 默认跟随 Android 系统代理；
+  盒子开代理时日志上传也走代理，2~8MB 日志上传要 24~32s（约 100~280KB/s），直连只需 1~3s。
+  实测 158 xray-ui 的 direct 出口本身不慢（本机 loopback 2.34MB/s），慢在代理链路传输。
+- **修复**：`WebDavRepository` 构造时由传入 client `newBuilder().proxy(Proxy.NO_PROXY)`
+  派生 WebDAV 专用 client（共享连接池），`ping/put/get/mkcol` 及其阶梯重试全部直连；
+  不影响更新下载 / IPTV / 视频下载的代理行为，`HealthyDns` 容错恢复生效。
+
+### 日志上传前 gzip 压缩（P11-364）
+
+- 实时日志/手动/崩溃日志均为文本，实测 gzip 压缩比 **7.4~25.5 倍**；
+  `uploadLogFile` 现在 IO 线程压缩后再 PUT，上传名为 `logs_live_<时间戳>.log.gz` /
+  `<原名>.gz`，进度与速度按压缩后的实际字节显示。
+- 全量备份仍在全部上传成功后清空本地日志；单文件「备份」按钮上传成功后也清空/删除该本地日志并刷新列表（上传失败保留本地）。
+- 拉取端下载 `.log.gz` 后需 `gzip -d` 解压后再分析。
+
+## v4.0.1-alpha.1
+
+**YouTube 下载解析修复 + 每次重启刷新 TVBox/IPTV + VISIONOS 直链 403 判读（P11-360 ~ P11-362）**
+
+### YouTube「能播不能下」修复（P11-360）
+
+- **现象**：12-15 日志同一视频 `xYBhsUnqQJo` 播放走 VISIONOS direct 成功，下载 `resolveForDownload`
+  只调 NewPipe `StreamInfo.getInfo`，被 YouTube bot 闸返回 `LOGIN_REQUIRED` →「无可用直链」。
+- **修复**：`resolveForDownload` 优先复用播放同源 VISIONOS `/player`（GAPIS + 当前进程
+  visitor/cookie），取 adaptiveFormats 带 url+init/index range 的轨（按 maxHeight/codec 偏好挑
+  video、`pickAudio` 挑 audio、progressive 合并流从 `formats` 挑、支持 audioOnly）；失败才落
+  NewPipe `getInfo` 兜底；补 `resolveForDownload: VISIONOS direct ok` 日志。
+- **验证**：云编译 run `49499850979` 通过；真机下载日志见 `BiliMT:Download` 全链。
+
+### 每次 App 重启刷新 TVBox 配置 + IPTV 频道列表（P11-361）
+
+- `TvboxRepository.refreshNow()` 强制重拉 config（忽略 5min TTL）更新站点缓存/状态，失败保留旧缓存；
+- `IptvRepository` 增加进程内频道缓存（按 url+账号+密码取键）与 `Mutex`，`refresh()` 强拉，
+  `getChannels(forceRefresh)` 默认命中启动刷新的列表；直播页手动刷新仍强制重拉；
+- `AppContainer.refreshTvboxAndIptvOnStartup()` 在 `BiliTvApplication.onCreate` 并行 fire-and-forget，
+  与 15s 后的 IPTV 判活扫描共用最新频道缓存。
+- **验证**：云编译 run `49547357828` 通过；真机重启日志应有 `BiliMT:Tvbox: startup refresh ok`
+  与 `iptv startup refresh ok: channels=N`。
+
+### VISIONOS 直链 403 判读（P11-362，不改码）
+
+- TV 日志 `cicw69oqakg`(426s)、`KcCY7TU2zB8`(981s) 均在 `pos≈60s`（`bufPos=60000/60001ms`）
+  收到 403 → `direct ladder 403`；本机 curl 复现证实部分会话签出的 VISIONOS 直链**只允许前
+  60 秒媒体**（360p/1080p/audio 阈值分别 ≈3.4MB/36MB/0.95MB，均约 60s → 按时间截断），同 visitor
+  连续 5 次结果稳定，另一批会话 URL 全文件 206。非带宽/非过期。
+- 影响：直链档播放 60s 必 403；`resolveForDownload` 若拿到 capped URL 下载也会在 ~60s 处失败。
+- 修法方向（待实施）：直链 403 标记该视频跳过 direct arm、从当前 pos 走 SABR/NewPipe 主链；
+  下载 403 重解析兜底。判读见 `docs/youtube-anonymous-client-probe.md` §13。
 
 ---
 
