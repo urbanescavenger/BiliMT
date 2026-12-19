@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -20,7 +22,6 @@ import androidx.lifecycle.lifecycleScope
 import com.kirin.mt.BiliTvApplication
 import com.kirin.mt.R
 import com.kirin.mt.core.youtube.YoutubeAuth
-import com.kirin.mt.core.youtube.YoutubeConstants
 import kotlinx.coroutines.launch
 
 /**
@@ -33,6 +34,11 @@ import kotlinx.coroutines.launch
  * 仅用于可选兜底；退出登录由设置页调用 clearYoutubeAccount 清 WebView cookie。
  */
 class YoutubeLoginActivity : ComponentActivity() {
+  private val tag = "BiliMT:YoutubeLogin"
+  // 与 PipePipe YouTubeLoginWebViewActivity 一致：旧版 Android 移动 Chrome UA，
+  // 避免用常见 Pixel 7/Chrome126 模拟 UA 被 Google 登录页判为机器人（疑似表现为「密码错误」）。
+  private val loginUserAgent =
+    "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.120 Mobile Safari/537.36"
   private lateinit var webView: WebView
   private val mainHandler = Handler(Looper.getMainLooper())
   private var loggedIn = false
@@ -51,6 +57,7 @@ class YoutubeLoginActivity : ComponentActivity() {
       if (!loggedIn && YoutubeAuth.isAuthenticatedCookie(cookies)) {
         loggedIn = true
         latestCookies = cookies
+        Log.i(tag, "login cookie detected; loading watch page for pot")
         Toast.makeText(this@YoutubeLoginActivity, R.string.youtube_login_fetching_token, Toast.LENGTH_SHORT).show()
         // 登录成功后载入一个短视频页：WebView 播放器会请求 googlevideo，顺带截 pot（PO token）。
         webView.loadUrl("https://www.youtube.com/watch?v=09839DpTctU")
@@ -69,13 +76,35 @@ class YoutubeLoginActivity : ComponentActivity() {
       )
       settings.javaScriptEnabled = true
       settings.domStorageEnabled = true
+      settings.javaScriptCanOpenWindowsAutomatically = true
       @Suppress("DEPRECATION")
       settings.databaseEnabled = true
-      settings.userAgentString = YoutubeConstants.MobileUserAgent
+      settings.userAgentString = loginUserAgent
       settings.loadWithOverviewMode = true
       settings.useWideViewPort = true
       webChromeClient = WebChromeClient()
       webViewClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+          super.onPageStarted(view, url, favicon)
+          Log.i(tag, "pageStarted ${safeUrl(url)}")
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+          super.onPageFinished(view, url)
+          Log.i(tag, "pageFinished ${safeUrl(url)} loggedIn=$loggedIn")
+        }
+
+        override fun onReceivedError(
+          view: WebView?,
+          request: WebResourceRequest?,
+          error: android.webkit.WebResourceError?,
+        ) {
+          super.onReceivedError(view, request, error)
+          if (request?.isForMainFrame == true) {
+            Log.w(tag, "mainFrameError ${safeUrl(request.url?.toString())} code=${error?.errorCode}")
+          }
+        }
+
         override fun shouldInterceptRequest(
           view: WebView?,
           request: WebResourceRequest?,
@@ -145,6 +174,14 @@ class YoutubeLoginActivity : ComponentActivity() {
       }
     }
     super.onDestroy()
+  }
+
+  private fun safeUrl(url: String?): String {
+    if (url.isNullOrBlank()) return "null"
+    return runCatching {
+      val uri = Uri.parse(url)
+      "${uri.scheme}://${uri.host}${uri.path.orEmpty()}"
+    }.getOrDefault("invalid")
   }
 
   companion object {
