@@ -24,6 +24,7 @@ import com.kirin.mt.core.network.SpaceHttpSupport
 import com.kirin.mt.core.network.TvboxRepository
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.youtube.InnerTubeClient
+import com.kirin.mt.core.youtube.YoutubeAccountStore
 import com.kirin.mt.core.youtube.YoutubeBotGuard
 import com.kirin.mt.core.youtube.YoutubeBrowserSession
 import com.kirin.mt.core.youtube.YoutubeChannelStore
@@ -106,6 +107,7 @@ class AppContainer(context: Context) {
     keyStore = wbiKeyStore,
   )
   val youtubeChannelStore: YoutubeChannelStore = YoutubeChannelStore(appContext)
+  val youtubeAccountStore: YoutubeAccountStore = YoutubeAccountStore(appContext)
   val youtubePlaylistStore: YoutubePlaylistStore = YoutubePlaylistStore(appContext)
   val youtubeFeedCacheStore: YoutubeFeedCacheStore = YoutubeFeedCacheStore(appContext)
   val youtubeHistoryStore: YoutubeHistoryStore = YoutubeHistoryStore(appContext)
@@ -126,6 +128,8 @@ class AppContainer(context: Context) {
     jsExecutor = youtubeJsExecutor,
     // 方案 A：/player 优先走真实浏览器会话 WebView（真实页上下文 + 真实 cookie/TLS）。
     browserSession = youtubeBrowserSession,
+    // 可选 YouTube 登录态：登录时 /player 等 InnerTube 请求带 Cookie + SAPISIDHASH。
+    accountStore = youtubeAccountStore,
   )
   val youtubeBotGuard: YoutubeBotGuard = YoutubeBotGuard(
     executor = youtubeJsExecutor,
@@ -268,6 +272,7 @@ class AppContainer(context: Context) {
     json = json,
     settingsStore = appSettingsStore,
     sessionStore = sessionStore,
+    youtubeAccountStore = youtubeAccountStore,
   )
 
   // ── 视频下载管理器(离线播放) ──────────────────────────────────────────────

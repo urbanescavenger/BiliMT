@@ -54,6 +54,7 @@ import com.kirin.mt.core.player.YoutubeCodecPreference
 import com.kirin.mt.core.player.YoutubeDefaultQuality
 import com.kirin.mt.core.player.YoutubeDeliveryPriority
 import com.kirin.mt.core.player.YoutubeStartQuality
+import com.kirin.mt.core.youtube.YoutubeAccount
 import com.kirin.mt.core.youtube.YoutubeChannel
 import com.kirin.mt.core.youtube.YoutubeContentRegion
 import com.kirin.mt.core.settings.AppSettings
@@ -575,6 +576,9 @@ internal fun SettingsYoutubeSettingsColumn(
   settings: AppSettings,
   codecCapability: CodecCapability,
   channels: List<YoutubeChannel>,
+  youtubeAccount: YoutubeAccount,
+  onYoutubeLogin: () -> Unit,
+  onYoutubeLogout: () -> Unit,
   onDefaultQualityChange: (YoutubeDefaultQuality) -> Unit,
   onStartQualityChange: (YoutubeStartQuality) -> Unit,
   onDefaultSpeedChange: (DefaultPlaybackSpeed) -> Unit,
@@ -774,6 +778,23 @@ internal fun SettingsYoutubeSettingsColumn(
         }
         // NOTE: sabrForceSessionVideoItag("锁定会话视频轨")诊断开关已隐藏(alpha.83 使命完成,证伪
         // itag 是 RELOAD 根因)。字段/逻辑保留,如需再作诊断可恢复此 item。
+        item(key = "panel-youtube-account") {
+          SettingsToggleRow(
+            title = stringResource(R.string.settings_youtube_account_title),
+            description = stringResource(R.string.settings_youtube_account_description),
+            checked = youtubeAccount.isLoggedIn,
+            modifier = Modifier
+              .focusRequester(rowFocusRequesters.getValue(SettingsItemYoutubeAccount))
+              .settingsPanelKeys(
+                itemIndex = SettingsItemYoutubeAccount,
+                onMoveRowFocus = { index, dir -> moveRowFocus(index, dir) },
+                onMoveLeftToSettings = onMoveLeftToSettings,
+              ),
+            onCheckedChange = { enabled ->
+              if (enabled) onYoutubeLogin() else onYoutubeLogout()
+            },
+          )
+        }
         item(key = "panel-youtube-piped") {
           SettingsActionRow(
             title = stringResource(R.string.settings_piped_title),

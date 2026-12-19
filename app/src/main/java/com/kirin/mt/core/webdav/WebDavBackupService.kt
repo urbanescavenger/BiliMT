@@ -4,6 +4,8 @@ import com.kirin.mt.core.settings.AppSettingsStore
 import com.kirin.mt.core.storage.SessionStore
 import com.kirin.mt.core.storage.WatchedStore
 import com.kirin.mt.core.util.LogCatcherUtil
+import com.kirin.mt.core.youtube.YoutubeAccountStore
+import com.kirin.mt.core.youtube.YoutubeAuth
 import com.kirin.mt.core.youtube.YoutubeChannel
 import com.kirin.mt.core.youtube.YoutubeChannelStore
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +32,8 @@ data class PipedBackupData(
   val pipedInstanceUrl: String = "",
 )
 
-/** 备份/还原可选项:YouTube 关注频道、Piped 配置、已看完列表、B站账号、IPTV 源配置、TVBox 配置、日志。还原不支持日志(诊断产物只上传不还原)。 */
-enum class WebDavBackupItem { Channels, Piped, Watched, BiliAccount, Iptv, Tvbox, Logs }
+/** 备份/还原可选项:YouTube 关注频道、Piped 配置、已看完列表、B站账号、YouTube 账号、IPTV 源配置、TVBox 配置、日志。还原不支持日志(诊断产物只上传不还原)。 */
+enum class WebDavBackupItem { Channels, Piped, Watched, BiliAccount, YoutubeAccount, Iptv, Tvbox, Logs }
 
 /** IPTV 源配置备份载荷:m3u 地址 + Basic Auth 账号/密码(空串=未配置)。含源密码,还原即恢复 IPTV 源配置。 */
 @Serializable
@@ -60,6 +62,13 @@ data class BiliSessionBackupData(
   val isVip: Boolean = false,
 )
 
+/** YouTube 账号登录态备份载荷:登录 cookie + googlevideo 截到的 PO token。含登录凭证,还原即恢复登录态。 */
+@Serializable
+data class YoutubeAccountBackupData(
+  val cookie: String? = null,
+  val poToken: String? = null,
+)
+
 /**
  * WebDAV 备份/还原编排:把 YouTube 关注频道列表序列化成单个 JSON 文件,
  * 上传到 WebDAV 服务器;还原时下载解析并写回 [YoutubeChannelStore]。
@@ -76,6 +85,7 @@ class WebDavBackupService(
   private val json: Json,
   private val settingsStore: AppSettingsStore,
   private val sessionStore: SessionStore,
+  private val youtubeAccountStore: YoutubeAccountStore,
 ) {
   private val serializer = ListSerializer(YoutubeChannel.serializer())
   private val watchedSerializer = ListSerializer(String.serializer())
@@ -93,6 +103,8 @@ class WebDavBackupService(
   private val watchedFileName = "watched.json"
   /** B站账号登录态备份文件名。 */
   private val biliSessionFileName = "session.json"
+  /** YouTube 账号登录态备份文件名。 */
+  private val youtubeAccountFileName = "youtube_session.json"
   /** IPTV 源配置备份文件名。 */
   private val iptvConfigFileName = "iptv_config.json"
   /** TVBox 配置备份文件名。 */
@@ -127,6 +139,7 @@ class WebDavBackupService(
       if (WebDavBackupItem.Piped in items) backupPipedConfig(config)
       if (WebDavBackupItem.Watched in items) backupWatched(config)
       if (WebDavBackupItem.BiliAccount in items) backupBiliAccount(config)
+      if (WebDavBackupItem.YoutubeAccount in items) backupYoutubeAccount(config)
       if (WebDavBackupItem.Iptv in items) backupIptvConfig(config)
       if (WebDavBackupItem.Tvbox in items) backupTvboxConfig(config)
       if (WebDavBackupItem.Logs in items) backupLogs(config)
@@ -156,6 +169,7 @@ class WebDavBackupService(
       if (WebDavBackupItem.Piped in items) restorePipedConfig(config)
       if (WebDavBackupItem.Watched in items) restoreWatched(config)
       if (WebDavBackupItem.BiliAccount in items) restoreBiliAccount(config)
+      if (WebDavBackupItem.YoutubeAccount in items) restoreYoutubeAccount(config)
       if (WebDavBackupItem.Iptv in items) restoreIptvConfig(config)
       if (WebDavBackupItem.Tvbox in items) restoreTvboxConfig(config)
       count
@@ -228,6 +242,28 @@ class WebDavBackupService(
     sessionStore.saveSession(data.sessData, data.biliJct)
     sessionStore.saveDeviceCookies(data.buvid3, data.buvid4)
     sessionStore.saveUserProfile(data.mid, data.face, data.uname, data.isVip)
+  }
+
+  /** 备份 YouTube 账号登录态(cookie + poToken)到 `{url}/bilitv/youtube_session.json`(覆盖)。未登录则序列化空账号。 */
+  private suspend fun backupYoutubeAccount(config: WebDavConfig) {
+    val account = youtubeAccountStore.account.first()
+    val data = YoutubeAccountBackupData(
+      cookie = account.cookie,
+      poToken = account.poToken,
+    )
+    val body = json.encodeToString(YoutubeAccountBackupData.serializer(), data).toByteArray()
+    val ok = repository.put(youtubeAccountUrl(config), config.username, config.password, body)
+    if (!ok) throw IOException("YouTube 账号上传失败:服务器返回非 2xx")
+  }
+
+  /** 还原 YouTube 账号登录态。备份文件缺失或解析失败时跳过,不使整体还原失败。 */
+  private suspend fun restoreYoutubeAccount(config: WebDavConfig) {
+    val bytes = repository.get(youtubeAccountUrl(config), config.username, config.password) ?: return
+    val data = runCatching {
+      json.decodeFromString(YoutubeAccountBackupData.serializer(), bytes.decodeToString())
+    }.getOrNull() ?: return
+    youtubeAccountStore.save(data.cookie, data.poToken)
+    YoutubeAuth.writeCookiesToWebView(data.cookie)
   }
 
   /** 备份 IPTV 源配置(m3u 地址 + Basic Auth 账号/密码)到 `{url}/bilitv/iptv_config.json`(覆盖)。失败即抛,让整体备份失败。 */
@@ -394,6 +430,7 @@ class WebDavBackupService(
   private fun watchedUrl(config: WebDavConfig): String = "${dirUrl(config)}/$watchedFileName"
 
   private fun biliSessionUrl(config: WebDavConfig): String = "${dirUrl(config)}/$biliSessionFileName"
+  private fun youtubeAccountUrl(config: WebDavConfig): String = "${dirUrl(config)}/$youtubeAccountFileName"
 
   private fun iptvConfigUrl(config: WebDavConfig): String = "${dirUrl(config)}/$iptvConfigFileName"
 

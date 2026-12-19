@@ -71,16 +71,17 @@ internal fun SettingsWebDavSelectionDialog(
       WebDavBackupItem.Piped,
       WebDavBackupItem.Watched,
       WebDavBackupItem.BiliAccount,
+      WebDavBackupItem.YoutubeAccount,
       WebDavBackupItem.Iptv,
       WebDavBackupItem.Tvbox,
     )
   } else {
     WebDavBackupItem.entries
   }
-  // 备份默认只勾选日志;B站账号登录态默认不选。
-  // 还原默认勾选除 B站账号外的各项(登录态还原较敏感,需显式勾选)。
+  // 备份默认只勾选日志;账号登录态默认不选。
+  // 还原默认勾选除账号登录态外的各项(登录态还原较敏感,需显式勾选)。
   val defaultSelected = if (isRestore) {
-    items.filter { it != WebDavBackupItem.BiliAccount }
+    items.filter { it != WebDavBackupItem.BiliAccount && it != WebDavBackupItem.YoutubeAccount }
   } else {
     items.filter { it == WebDavBackupItem.Logs }
   }
@@ -95,6 +96,7 @@ internal fun SettingsWebDavSelectionDialog(
     WebDavBackupItem.Piped -> stringResource(R.string.settings_webdav_item_piped)
     WebDavBackupItem.Watched -> stringResource(R.string.settings_webdav_item_watched)
     WebDavBackupItem.BiliAccount -> stringResource(R.string.settings_webdav_item_biliaccount)
+    WebDavBackupItem.YoutubeAccount -> stringResource(R.string.settings_webdav_item_youtubeaccount)
     WebDavBackupItem.Iptv -> stringResource(R.string.settings_webdav_item_iptv)
     WebDavBackupItem.Tvbox -> stringResource(R.string.settings_webdav_item_tvbox)
     WebDavBackupItem.Logs -> stringResource(R.string.settings_webdav_item_logs)

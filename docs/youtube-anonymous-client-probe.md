@@ -328,3 +328,23 @@ WEB 无 token 那条不再作为来源。
 visitor/cookie）取 adaptiveFormats 直链，失败再落 NewPipe `StreamInfo.getInfo`；修
 `logs_live_20261215_162357/162447/162657.log` 中「能播不能下」（NewPipe `getInfo` 撞
 `SignInConfirmNotBotException LOGIN_REQUIRED`）。
+
+
+## 10. 2026-12-19 上午匿名 LOGIN_REQUIRED 窗口 + 登录态兜底设计
+
+**现场**：`logs_live_20261219_102504.log`(设备 4.0.1-alpha.2, 10:21:58): VISIONOS direct(poTokenArg=null)
+与 NewPipe getInfo(10:22:03) 同返回 LOGIN_REQUIRED: Sign in to confirm you're not a bot；期间
+BotGuard 在 10:22:01 正常铸出 132 字符 WEB token(GenerateIT 200)、player.js 32ecd6ef /
+signatureTimestamp=20802001 正常，说明不是签名/token 铸造故障，而是 playability 层的登录闸。
+
+**复测**：TK(45.143.235.110)与 RAK(107.148.76.33)强制 IPv4 实测：上午 VISIONOS / WEB / ANDROID
+全部 LOGIN_REQUIRED;13:28 同一节点、同一套匿名流程 VISIONOS/ANDROID 恢复 OK(adaptive 24/41,
+serverAbrStreamingUrl 有),真实媒体 Range GET 206;WEB 仍 UNPLAYABLE(无 poToken 的预期表现)。
+结论:临时服务端灰度窗口(与 Invidious #6155 维护者「YouTube 自动恢复,可能是在测试」一致),
+不是 IP/设备/代码回归;窗口可能重现且时长不确定。
+
+**登录兜底(已实施,待真机)**:新增 WebView 登录(PipePipe 形态) + YoutubeAccountStore(cookie+
+poToken) + InnerTubeClient 已登录时自动带 Cookie + Authorization: SAPISIDHASH/SAPISID1PHASH/
+SAPISID3PHASH(对齐 yt-dlp/PipePipe) + X-Origin + cookie VISITOR_INFO1_LIVE 作 visitorData;
+WebDAV 备份还原新增 YoutubeAccount 项(bilitv/youtube_session.json,默认不勾选),还原同步
+WebView cookie。匿名主链保留;退出登录清 WebView cookie 防登录态泄漏到匿名链路。

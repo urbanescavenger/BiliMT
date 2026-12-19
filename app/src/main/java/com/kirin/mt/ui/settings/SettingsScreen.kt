@@ -119,6 +119,9 @@ fun SettingsScreen(
   onRunSpeedTest: () -> Unit,
   onDismissSpeedTest: () -> Unit,
   channels: List<com.kirin.mt.core.youtube.YoutubeChannel>,
+  youtubeAccount: com.kirin.mt.core.youtube.YoutubeAccount,
+  onYoutubeLogin: () -> Unit,
+  onYoutubeLogout: () -> Unit,
   onAddYoutubeChannel: suspend (String) -> Boolean,
   onRemoveYoutubeChannel: suspend (String) -> Boolean,
   webDavConfig: com.kirin.mt.core.webdav.WebDavConfig,
@@ -175,6 +178,7 @@ fun SettingsScreen(
       SettingsItemHomeSections to FocusRequester(),
       SettingsItemYoutubeChannels to FocusRequester(),
       SettingsItemYoutubeContentRegion to FocusRequester(),
+      SettingsItemYoutubeAccount to FocusRequester(),
       SettingsItemPiped to FocusRequester(),
       SettingsItemYoutubeUsePiped to FocusRequester(),
       SettingsItemYoutubeDeliveryPriority to FocusRequester(),
@@ -438,6 +442,9 @@ fun SettingsScreen(
           settings = settings,
           codecCapability = codecCapability,
           channels = channels,
+          youtubeAccount = youtubeAccount,
+          onYoutubeLogin = onYoutubeLogin,
+          onYoutubeLogout = onYoutubeLogout,
           onDefaultQualityChange = onYoutubeDefaultQualityChange,
           onStartQualityChange = onYoutubeStartQualityChange,
           onDefaultSpeedChange = onYoutubeDefaultSpeedChange,
@@ -1423,6 +1430,7 @@ internal const val SettingsItemYoutubeDeliveryPriority = 37
 internal const val SettingsItemYoutubeSettings = 47
 internal const val SettingsItemYoutubeDefaultSpeed = 48
 internal const val SettingsItemYoutubeCodec = 49
+internal const val SettingsItemYoutubeAccount = 50
 
 /**
  * P11-148:「YouTube 设置」二级面板内的 9 行,**按面板里的视觉顺序**排列。
@@ -1439,6 +1447,7 @@ internal val SettingsYoutubePanelItems = listOf(
   SettingsItemYoutubeCodec,
   SettingsItemYoutubeChannels,
   SettingsItemYoutubeContentRegion,
+  SettingsItemYoutubeAccount,
   SettingsItemPiped,
   SettingsItemYoutubeUsePiped,
   SettingsItemYoutubeDeliveryPriority,
@@ -1508,6 +1517,7 @@ private val SettingsItemConstantsAreUnique: Unit = run {
     SettingsItemWebDavBackup, SettingsItemWebDavRestore, SettingsItemIptv, SettingsItemTvbox,
     SettingsItemPiped, SettingsItemYoutubeUsePiped, SettingsItemYoutubeDeliveryPriority,
     SettingsItemYoutubeSettings, SettingsItemYoutubeDefaultSpeed, SettingsItemYoutubeCodec,
+    SettingsItemYoutubeAccount,
   )
   check(all.size == all.distinct().size) { "duplicate SettingsItem* constant: $all" }
   // SettingsItemPlaybackHeader 是「播放设置」节标题,本就不参与 D-pad 遍历——除此之外每个常量
