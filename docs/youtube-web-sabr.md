@@ -3068,6 +3068,45 @@ init 这一笔,不碰中段语义;②alpha.36 / alpha.39 两次翻车是**全局
 **否证**:①预热迟迟不来(WEB-SABR 首次起播又变慢)⇒ settle/空闲阈值太保守;
 ②等待期仍出现 ANR ⇒ 主线程占用本身超输入分发超时,需要把冷启拆块或另想办法。
 
+### 5.11.36 P11-380:Pipe(MWEB) 续播对齐 PipePipe(2026-12-20 三端日志对比)
+
+日志:`logs_live_20261220_102357.log`(TV alpha.6)、`logs_live_20261220_103505.log`(手机 alpha.6)、
+`logs_live_20261220_103938.log`(TV alpha.6 重启场)。同一出口 `ip=107.148.76.33`、同账号 `account=logged`、
+同视频 `yObdy0_aTTE`、同 Pipe(MWEB) 臂B:
+- TV 10:06 从 0 起播成功(status=1 ×51);10:20 从 231000ms 续播 3 连败:`首笔 status=3 (pot=89B first=0x32)`、
+  `status2Seen=0`(服务端直接 InvalidPoToken)→ 3 次 auto-retry 全挂 → NewPipe 匿名兜底 `LOGIN_REQUIRED`。
+- 手机 10:34 从 0 起播成功(status=1 ×9 / status=3 ×0),同一 IP 的 NewPipe 匿名同样 `LOGIN_REQUIRED`(两端共有)。
+- TV 10:37「直接播放失败」不是 status=3:10:23 那次用户中途退出把 solver 协程取消(`zr4 was cancelled`)
+  → 被当成臂失败 → `markWebSabrFailed`(本进程对该视频永久让位主链)→ 10:37:32 跳过 Pipe 落 NewPipe 匿名
+  → `LOGIN_REQUIRED` 失败。**(遗留问题:取消不应触发判死,待修)**
+- TV 10:37:44 退出重进 = 应用进程重启(PID 22039→26322):`webview cookies cleared on process start`
+  换新 visitorData + 重建 WebView,harvest token 变成 **90B**;同样 `startPos=231000` + 同样 P11-213 位置锚
+  一次过:`首笔 status=1 (pot=90B)`、首帧 10:38:59、`READY`、本场 status=1 ×28 / status=3 ×0。
+- ⇒ 续播锚本身不是 status=3 根因(重启后同锚可用);10:20 连败与旧进程旧 visitor/旧 WebView 会话状态
+  (token 89B)相关,重启(新 visitor + 重建 WebView)恢复。但对比中发现 Pipe 形状续播请求体与 PipePipe 不一致。
+
+**PipePipe 续播做法**(源码:`PipePipeClient SabrMediaBridge.prepareTimelines` →
+`YoutubeSabrRequest.preparation(initialPositionMs)` → `YoutubeSabrRequestHelper.buildMediaRequest`):
+`includePlaybackState = followUp || playerTimeMs > 0 || bufferedRanges 非空`;续播首包
+**顶层 field4 与 clientAbrState.field28 同为续播位置**;`includeFollowUpState` 时才发
+viewport(f18/f19)与 bandwidthEstimate(f23);0 起播首包 f4 省略;后续请求 f4=f28=段起点;
+track 的 `bufferedThrough = next-1`(我们 P11-111 已对齐)。
+
+**我们此前的问题**:P11-213 位置锚只写进 `clientAbrState.f28`,顶层 `field4` 在 libre 形状仍发
+`playerTimeMs` 参数(init 段起点 0)⇒ 续播首包 `f4=0` 而 `f28=231000` 两字段错位(PipePipe 两者一致)。
+
+**改动(P11-380,`SabrMediaFetcher.fetchStreamData`)**:
+1. `effectivePlayerTimeMs = 段起点 || positionAnchorMs || 0`;
+2. 仅 Pipe 形状(`session.clientInfo.clientName == 2`)按 PipePipe 门控:
+   - 顶层 f4:`includePlaybackState` 时发 `effectivePlayerTimeMs`(续播=锚,与 f28 一致),否则省略
+     (0 起播首包不再发 0;后续请求 f4=段起点);
+   - `clientAbrState.f23 bandwidthEstimate`:0 起播首包省略;续播/后续发实测估计(>0 才写);
+3. visionOS/NewPipe(clientName=101 等)libre 路径**保持原样**;f28 语义不变(续播 init 用锚)。
+4. 日志:`anchor=N(进 body f4=... f28=...)` 便于后续判读。
+
+**判据(真机)**:Pipe 形状续播首包 `fetch rn=0 ... anchor=N(进 body f4=N f28=N)`(两者同值);
+0 起播首包无 f4;后续请求 f4=f28=段起点;status=1 正常播。
+
 ## 6. 实现计划:打通 WEB-SABR(P11-117 / P11-118)
 
 > 验收目标:`STREAM_PROTECTION_STATUS status=1` 出现在 WEB 会话,会话寿命 >30s,起播后 60s 内零 `Playback error`。

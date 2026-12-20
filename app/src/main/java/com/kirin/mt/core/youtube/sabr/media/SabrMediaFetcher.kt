@@ -2167,6 +2167,15 @@ internal class SabrMediaFetcher(
           "shape=${if (materialAligned) "material" else if (webShape) "web" else "libre"}",
       )
     }
+    // P11-380:Pipe(MWEB) 续播对齐 PipePipe(YoutubeSabrRequestHelper.buildMediaRequest):
+    // PipePipe 的 `includePlaybackState = followUp || playerTimeMs > 0 || bufferedRanges 非空` ——
+    // 续播首包的顶层 field4 与 clientAbrState.field28 **同为续播位置**(此前我们 f4=段起点 0、
+    // f28=位置锚 231000,两字段错位);0 起播首包按 PipePipe 省略 f4;后续请求 f4=段起点(与 f28 同值)。
+    // 只改 Pipe(MWEB, clientName=2)形状;visionOS/NewPipe(pot-less)路径保持原样。
+    val effectivePlayerTimeMs = playerTimeMs.takeIf { it != 0L } ?: positionAnchorMs ?: 0L
+    val pipeMwebShape = session.clientInfo.clientName == 2
+    val pipeIncludePlaybackState = pipeMwebShape &&
+      (requestNumber.get() > 0 || effectivePlayerTimeMs > 0L || bufferedRanges.isNotEmpty())
     val clientAbrState = if (materialAligned) {
       ClientAbrStateInput(
         bandwidthEstimate = bwEstimateBps.takeIf { it > 0 } ?: 1_000_000L,
@@ -2211,10 +2220,14 @@ internal class SabrMediaFetcher(
         clientViewportHeight = max(vHeight, 360),
         stickyResolution = max(vHeight, 360),
         clientViewportIsFlexible = false,
-        bandwidthEstimate = 0L,
+        // P11-380:Pipe(MWEB) 对齐 PipePipe 的 includeFollowUpState 门控——0 起播首包省略 f23;
+        // 续播/后续请求报实测带宽估计(PipePipe 报 session.bandwidthEstimate,>0 才写)。
+        bandwidthEstimate = if (!pipeMwebShape) 0L
+          else if (!pipeIncludePlaybackState) null
+          else bwEstimateBps.takeIf { it > 0L },
         // 请求体 playerTimeMs = 段起点(对齐 LibreTube setPlayerTimeMs(segmentStartTimeMs))
         // P11-213:续播场次的 init 段起点=0 时改用位置锚(见上),否则服务端从 seg 0 起推、首包一半作废。
-        playerTimeMs = playerTimeMs.takeIf { it != 0L } ?: positionAnchorMs ?: 0L,
+        playerTimeMs = effectivePlayerTimeMs,
         timeSinceLastSeekMs = lastSeekMs?.let { now - it } ?: 0L,
         visibility = 1,
         playbackRate = req.playbackSpeed,
@@ -2250,7 +2263,13 @@ internal class SabrMediaFetcher(
       // P11-109(字节级取证):FreeTube 31 个请求**从无顶层 playerTimeMs(field4)**——只放
       // clientAbrState.f28。我们此前每请求都显式发 f4(alpha.28 visionOS 服务端模型的结论,
       // visionOS 路径保留);webShape 对齐 FreeTube 整体不发。
-      playerTimeMs = if (webShape) null else playerTimeMs,
+      // P11-380:Pipe(MWEB) 对齐 PipePipe includePlaybackState —— 续播首包 f4=位置锚(与 f28 一致),
+      // 0 起播首包省略 f4(此前这里发 0),后续请求 f4=段起点。
+      playerTimeMs = when {
+        webShape -> null
+        pipeMwebShape -> if (pipeIncludePlaybackState) effectivePlayerTimeMs else null
+        else -> playerTimeMs
+      },
       videoPlaybackUstreamerConfig = session.ustreamerConfig,
       // 2026-09-20(A4a,修 `sabr.no_audio_selected`):**材料会话不发 preferred\***。
       //
@@ -2276,7 +2295,9 @@ internal class SabrMediaFetcher(
     Log.i(tag, "fetch rn=$rn itag=${req.formatItag} seg=${req.segment} playerTimeMs=$playerTimeMs shape=${if (webShape) "ft" else "libre"} bitfield=${clientAbrState.enabledTrackTypesBitfield ?: 0} selectedFmts=${selected.size} bufferedRanges=${bufferedRanges.size} pot=${poTokenState.currentPoToken.size}B potAgeMs=${System.currentTimeMillis() - poTokenState.currentPoTokenAtMs} silence=${sabrSilenceTimeoutMsFor()}ms cookie=${session.playbackCookie != null && session.playbackCookie!!.isNotEmpty()} contexts=${activeCtxs.size}/${unsentCtxTypes.size} bw=${bwEstimateBps}bps body=${body.size}B" +
       // P11-213(诊断):init 请求的 `playerTimeMs` 打的是**段起点**(恒 0),而真正进 body 的是位置锚 ——
       // 不打出来就会和 `P11-213 init 位置锚` 那行自相矛盾(续播场次 body 里带的其实是播放位置)。
-      (if (positionAnchorMs != null) " anchor=$positionAnchorMs(进 body)" else "") +
+      (if (positionAnchorMs != null) {
+        " anchor=$positionAnchorMs(进 body f4=${input.playerTimeMs} f28=${clientAbrState.playerTimeMs})"
+      } else "") +
       // P11-197 诊断(请求节奏,见 docs/youtube-sabr-abr-upshift-notes.md §39.8):把「距上一笔响应
       // 完成多久」与「发请求那一刻的前方缓冲」打在请求行上。真机 `logs_live_20261005_193932.log`
       // 19:07:31 那次 stall 的形状是「上一笔 61MB(≈21s 4K 媒体)到手的 17s 后才发下一笔请求,
