@@ -209,7 +209,7 @@ class LocalDomPoTokenProvider(
       .url(YOUTUBE_HOME)
       .header("Accept-Language", "en-US")
       .header("Cookie", loginCookies ?: ANONYMOUS_COOKIE)
-      .header("User-Agent", runtime.getUserAgent(appContext))
+      .header("User-Agent", SharedWebViewRuntime.getUserAgent(appContext))
       .get()
       .build()
     val response = httpClient.newCall(request).execute()
