@@ -1,5 +1,5 @@
 {
-  "spider": "http://oss4liview.moji.com/thd_file/2026/12/19/01afdba81732da873f3cac358cd26262.jpg;md5;27a4dc1c26a0a839ba248264a8e9245e",
+  "spider": "http://oss4liview.moji.com/thd_file/2026/12/21/57382087446faf222ef9918d16378baa.jpg;md5;d972360452f7c9599f9d5a2f4fa6471f",
   "wallpaper": "https://www.loliapi.com/acg/",
   "logo": "https://storage.7x24cc.com/storage-server/presigned/ss1/a6-online-fileupload/newMediaFile/3CEAE9E_773_wexfnw_20250911190012684newMediaFile.gif",
   "sites": [
@@ -978,16 +978,6 @@
       }
     },
     {
-      "name": "-剖云-",
-      "type": 0,
-      "url": "https://www.kkvip2022.com/vip/jiexi1/?url=",
-      "ext": {
-        "header": {
-          "user-agent": "Mozilla/5.0 (Linux; Android 13; V2049A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36"
-        }
-      }
-    },
-    {
       "name": "-全看-",
       "type": 0,
       "url": "https://jx.quankan.app/?url=",
@@ -1169,16 +1159,6 @@
       "name": "线路NX",
       "type": 1,
       "url": "https://vip.nxflv.com/home/api?uid=701203&key=bltuyCEFKLTX013679&url="
-    },
-    {
-      "name": "leduo",
-      "type": 1,
-      "url": "https://api.ldjx.cc/wp-api/getvodurl.php?token=1001&vid=",
-      "ext": {
-        "flag": [
-          "leduo"
-        ]
-      }
     },
     {
       "name": "欢雨",
@@ -2527,16 +2507,6 @@
       }
     },
     {
-      "name": "leduoweb",
-      "type": 0,
-      "url": "https://api.ldjx.cc/wp-api/ifrty.php?vid=",
-      "ext": {
-        "flag": [
-          "leduo"
-        ]
-      }
-    },
-    {
       "name": "阳途",
       "type": 1,
       "url": "http://hipyapi.lxj89.top/parse/api/阳途.js?url=",
@@ -2663,12 +2633,31 @@
       "type": 1
     },
     {
-      "name": "BLWH",
-      "type": 1,
-      "url": "https://coffee.1ljx.com:32000/api/?key=36d3e7f8-f971-44a7-9063-5db4f218491d&url=",
+      "name": "精选1",
+      "type": 0,
+      "url": "https://svip.ikumiao.icu/dm/?uid=4292751&key=dikpqruyBHLNQW0346&url=",
       "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇艺",
+          "youku",
+          "优酷",
+          "mgtv",
+          "芒果",
+          "letv",
+          "乐视",
+          "pptv",
+          "PPTV",
+          "sohu",
+          "bilibili",
+          "哔哩哔哩",
+          "哔哩"
+        ],
         "header": {
-          "User-Agent": "okhttp/4.9.1"
+          "User-Agent": "Lavf/58.12.100"
         }
       }
     },
@@ -2702,26 +2691,6 @@
           "哔哩"
         ]
       }
-    },
-    {
-      "name": "组C4K·E",
-      "type": 1,
-      "url": "http://175.24.181.180:5000/api/jiexi/common?Key=Dg3tqWmzSgcKGlZY2c&url="
-    },
-    {
-      "name": "组4K·C",
-      "type": 1,
-      "url": "https://vip1.123jx.vip/api/?key=f60311e9bc7c1eac9dcaf5e336647b65&url="
-    },
-    {
-      "name": "组4K·P",
-      "type": 1,
-      "url": "https://jx.meilinvps.com/api/?key=7dba17e4cc9b887faf7afaf9a20fd391&url="
-    },
-    {
-      "name": "官方·达嘎",
-      "type": 0,
-      "url": "https://www.daga.cc/vip1/?url="
     }
   ]
 }
