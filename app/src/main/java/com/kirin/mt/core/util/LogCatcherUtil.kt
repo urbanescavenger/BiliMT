@@ -46,6 +46,14 @@ object LogCatcherUtil {
 
   private lateinit var appContext: Context
 
+  /**
+   * 过滤系统/组件每帧刷屏日志：Android 16 上 Jetpack Compose 每帧在 dispatchDraw 里调
+   * `View.setRequestedFrameRate(NaN)`，系统框架每帧打两行 `I View: setRequestedFrameRate ...`
+   * （约 120 行/秒），37 分钟就能把 10MB 滚动实时日志顶满、冲掉前面的正常日志。
+   */
+  private fun shouldSkipLogLine(line: String): Boolean =
+    line.contains("setRequestedFrameRate")
+
   var manualFiles: List<File> = emptyList()
     private set
 
@@ -120,7 +128,7 @@ object LogCatcherUtil {
         writer.appendLine("======== Logs ========")
         reader.useLines { lines ->
           lines.forEach { line ->
-            writer.appendLine(line)
+            if (!shouldSkipLogLine(line)) writer.appendLine(line)
           }
         }
       }
@@ -161,10 +169,11 @@ object LogCatcherUtil {
       Thread {
         val reader = BufferedReader(InputStreamReader(process.inputStream))
         try {
-          var line: String?
-          while (reader.readLine().also { line = it } != null) {
+          while (true) {
+            val line = reader.readLine() ?: break
             val current = recordingState.get()
             if (current?.file != logFile) break
+            if (shouldSkipLogLine(line)) continue
             current.writer.appendLine(line)
           }
         } catch (e: Exception) {
@@ -243,6 +252,7 @@ object LogCatcherUtil {
             val line = reader.readLine() ?: break
             val current = liveState.get()
             if (current?.file != logFile) break
+            if (shouldSkipLogLine(line)) continue
             writer.appendLine(line)
             // 每行 flush：Loading 卡死期间日志稀疏，攒够批量才 flush 会导致叠层读不到近期日志。
             runCatching { writer.flush() }

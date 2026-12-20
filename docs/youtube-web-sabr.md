@@ -3107,6 +3107,15 @@ track 的 `bufferedThrough = next-1`(我们 P11-111 已对齐)。
 **判据(真机)**:Pipe 形状续播首包 `fetch rn=0 ... anchor=N(进 body f4=N f28=N)`(两者同值);
 0 起播首包无 f4;后续请求 f4=f28=段起点;status=1 正常播。
 
+**追加判读(2026-12-20 12:20 手机日志 `logs_live_20261220_122027.log`,com.kirin.mt.debug)**:
+- P11-380 已生效:`anchor=256925(进 body f4=256925 f28=256925)`。
+- 失败全在传输层,不是业务拒绝:DNS 正常、TCP+h2 能连、小请求(`/player`、`visitor_id`、`/att/get`、`GenerateIT`)200 正常;
+  但大/流式响应普遍卡死 — SABR POST `Read timed out fail=16045ms ttfb=0ms read=0B`;`GET www.youtube.com/watch`
+  与 `/next` 拿到 200 响应头后 body 读 15s 超时 → `watch page fetch failed/blank`;12:19 场连 SABR 会话都没建起来。
+  同时间 WebDAV 正常 ⇒ 到 Google 的传输链路在 11:42 后劣化(与本轮改动无关)。
+- 另:Android 16 上 Compose 每帧 `setRequestedFrameRate(NaN)` 被框架打 2 行/帧(约 120 行/秒),
+  10MB 滚动日志约 37 分钟顶满并冲掉前面「能播」片段 → P11-381 在 `LogCatcherUtil` 过滤该行。
+
 ## 6. 实现计划:打通 WEB-SABR(P11-117 / P11-118)
 
 > 验收目标:`STREAM_PROTECTION_STATUS status=1` 出现在 WEB 会话,会话寿命 >30s,起播后 60s 内零 `Playback error`。
