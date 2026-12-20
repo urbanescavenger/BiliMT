@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.2-alpha.1](#v402-alpha1)
 - [v4.0.1](#v401)
 - [v4.0.1-alpha.6](#v401-alpha6)
 - [v4.0.1-alpha.5](#v401-alpha5)
@@ -444,6 +445,32 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.2-alpha.1
+
+**Pipe 优先档完全复刻 PipePipe 原版链路：常驻 WebView + Local DOM PO token minter + 预热缓存 ejs decoder + MWEB `/player` 原版请求；顺带对齐续播字段、过滤日志刷屏（P11-380 ~ P11-382）。**
+
+### Pipe 原版复刻（P11-382）
+
+- 新增 `core/youtube/pipe/`：`SharedWebViewRuntime`（常驻无头 WebView + JS 桥）、`LocalDomPoTokenProvider`（启动后台预热：拉 YouTube 首页 ytcfg/ytAtN BotGuard challenge → 本地 DOM BotGuard → JNN GenerateIT → 持久 minter，点播直接铸 content-bound PO token，不再 watch 页 harvest/等广告桩）、`WebViewJavaScriptDecoder`（ejs ES5 solver + player.js 磁盘缓存 24h + prewarm，批量解 sig/n）、`PipeYoutubePlayer`（PipePipe 同款 MWEB `/player` body/headers，校验 playability/videoDetails，解 serverAbrStreamingUrl 的 n）。
+- `YoutubePlaybackResolver` Pipe 档提前走原版链：`SabrSession` 用 MWEB clientInfo(en-US/US)、同源 cpn、poToken 字节、极简 SABR POST 头；`refreshPoToken` 走 LocalDom 代次 invalidate + 重铸；取消原样重抛、不再 `markWebSabrFailed`；WEB-SABR 兜底不再接管 Pipe 档；下载复用同一解析；账号登录/退出/还原时重建 minter。
+- 启动预热改为 Pipe 优先档预热常驻 WebView + PO minter + decoder（等启动稳定后跑）。
+- 真机 dev.r2462 验证：`youtube pipe prewarm done: 10091ms`；`YtPipePoToken Global PO minter ready binding=CONTENT loggedIn=true`；`YtPipeDecoder metadata=8ms source=disk`、`player=32ecd6ef cold=false v8=5ms local=7ms`；`n transformed`；`Pipe(MWEB) playback ready poToken=89B`；首笔 `STREAM_PROTECTION_STATUS status=1`，首帧正常，全程 status=1×11 / status=2/3=0；点播到首帧从 42s~1min 降到 15s（冷预热撞车时，热态约 5s）。
+
+### Pipe 续播字段对齐 PipePipe（P11-380）
+
+- Pipe(MWEB) 首包顶层 `playerTimeMs(field4)` 与 `clientAbrState.playerTimeMs(field28)` 同值（续播=位置锚，0 起播省略 f4），带宽估计 f23 同门控；真机日志 `anchor=254602(进 body f4=254602 f28=254602)` 验证生效。
+
+### 日志过滤（P11-381）
+
+- `LogCatcherUtil` 过滤 Android 16 Compose 每帧刷屏的 `I View: setRequestedFrameRate`（约 120 行/秒，10MB 滚动日志 ~37 分钟顶满）；实时/手动/crash 三条写入路径统一过滤。真机 dev.r2462 整份日志 0 条。
+
+### 验证
+
+- 云编译：P11-382 代码 run `50594717374` 通过（修复 companion `getUserAgent` 调用后）；P11-381 run `50581385682` 通过。
+- 真机：手机 dev.r2462（m3q，com.kirin.mt.debug）Pipe 档续播验证通过。
 
 ---
 
