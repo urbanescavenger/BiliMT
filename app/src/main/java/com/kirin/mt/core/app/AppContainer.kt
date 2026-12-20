@@ -39,6 +39,10 @@ import com.kirin.mt.core.youtube.YoutubeSDecryptor
 import com.kirin.mt.core.youtube.YoutubeRepository
 import com.kirin.mt.core.youtube.YoutubeSabrHarvester
 import com.kirin.mt.core.youtube.newpipe.NewPipePoTokenGenerator
+import com.kirin.mt.core.youtube.pipe.LocalDomPoTokenProvider
+import com.kirin.mt.core.youtube.pipe.PipeYoutubePlayer
+import com.kirin.mt.core.youtube.pipe.SharedWebViewRuntime
+import com.kirin.mt.core.youtube.pipe.WebViewJavaScriptDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +73,7 @@ import com.kirin.mt.core.webdav.WebDavBackupService
 import com.kirin.mt.core.webdav.WebDavConfigStore
 import com.kirin.mt.core.webdav.WebDavRepository
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
   private val appContext = context.applicationContext
@@ -167,6 +172,38 @@ class AppContainer(context: Context) {
   val youtubeSDecryptor: YoutubeSDecryptor = YoutubeSDecryptor(youtubeJsExecutor, youtubeHttpClient)
   // P11-101:WebView 内 yt-dlp solver(n/s decipher,AST 结构匹配 + URL 类 transform)
   val youtubeSolverDecipherer: YoutubeSolverDecipherer = YoutubeSolverDecipherer(appContext, youtubeJsExecutor)
+  // P11-382: Pipe 优先档 —— 原版复刻 PipePipe 三元组（常驻 WebView 运行时 + Local DOM PO token
+  // minter + 预热的 WebView ejs decoder）。只在 Pipe 档预热/使用；其它档位行为不变。
+  // 超时对齐 PipePipe DownloaderImpl（read 30s、无整调用 callTimeout；player.js/首页 ~1-2MB 不能被 15s 掐断）。
+  val youtubePipeHttpClient: OkHttpClient = youtubeHttpClient.newBuilder()
+    .readTimeout(30, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS)
+    .callTimeout(0, TimeUnit.MILLISECONDS)
+    .build()
+  val youtubeSharedWebViewRuntime: SharedWebViewRuntime = SharedWebViewRuntime.get(appContext)
+  val youtubePipePoTokenProvider: LocalDomPoTokenProvider = LocalDomPoTokenProvider(
+    appContext = appContext,
+    httpClient = youtubePipeHttpClient,
+    cookieProvider = {
+      runCatching { youtubeAccountStore.account.first() }.getOrNull()
+        ?.takeIf { it.isLoggedIn }?.cookie
+    },
+  )
+  val youtubePipeDecoder: WebViewJavaScriptDecoder = WebViewJavaScriptDecoder(
+    appContext,
+    youtubeSharedWebViewRuntime,
+    youtubePipeHttpClient,
+  )
+  val youtubePipePlayer: PipeYoutubePlayer = PipeYoutubePlayer(
+    httpClient = youtubePipeHttpClient,
+    tokenProvider = youtubePipePoTokenProvider,
+    decoder = youtubePipeDecoder,
+    accountStore = youtubeAccountStore,
+  )
+  init {
+    // P11-382:账号登录/退出/备份还原后重建全局 PO minter（bootstrap 里的身份 cookie 与登录态配对）。
+    youtubeAccountStore.onAccountChanged = { youtubePipePoTokenProvider.invalidate() }
+  }
   val youtubeRepository: YoutubeRepository = YoutubeRepository(
     client = youtubeInnerTubeClient,
   )
@@ -189,6 +226,8 @@ class AppContainer(context: Context) {
     appSettingsStore = appSettingsStore,
     sabrHarvester = youtubeSabrHarvester,
     youtubeAccountStore = youtubeAccountStore,
+    pipeYoutubePlayer = youtubePipePlayer,
+    pipePoTokenProvider = youtubePipePoTokenProvider,
   )
   // 播放进度本地存储:VideoRepository 用它给普通卡片合入观看进度条,PlaybackRepository 用它续播。
   val playbackProgressStore: PlaybackProgressStore = PlaybackProgressStore(appContext)
@@ -430,7 +469,20 @@ class AppContainer(context: Context) {
   fun startYoutubeHarvestPrewarm() {
     applicationScope.launch {
       val priority = runCatching { appSettingsStore.settings.first().youtubeDeliveryPriority }.getOrNull()
-      if (priority != YoutubeDeliveryPriority.WebSabr && priority != YoutubeDeliveryPriority.Pipe) {
+      // P11-382: Pipe 优先档 —— 预热 PipePipe 原版链（常驻 WebView 运行时 + 全局 Local DOM PO minter
+      // + 预热的 WebView ejs decoder）；不再走 watch 页 harvest。仍等启动稳定后执行避启动高峰。
+      if (priority == YoutubeDeliveryPriority.Pipe) {
+        AppActivitySignal.awaitStartupSettled(YoutubeHarvestPrewarmSettleMs)
+        Log.i(LogTag, "youtube pipe prewarm start: 常驻 WebView + Local DOM PO minter + ejs decoder")
+        val t0 = System.currentTimeMillis()
+        youtubeSharedWebViewRuntime.warmUp()
+        youtubePipePoTokenProvider.warmUp()
+        runCatching { youtubePipeDecoder.prewarm() }
+          .onSuccess { Log.i(LogTag, "youtube pipe prewarm done: ${System.currentTimeMillis() - t0}ms") }
+          .onFailure { error -> Log.w(LogTag, "youtube pipe prewarm failed: ${error.message}") }
+        return@launch
+      }
+      if (priority != YoutubeDeliveryPriority.WebSabr) {
         Log.i(LogTag, "youtube harvest prewarm skipped (priority=$priority,只有 WEB-SABR/Pipe 优先档在关键路径上)")
         return@launch
       }

@@ -71,6 +71,10 @@ object YoutubeConstants {
   const val UserAgent =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
+  /** P11-382: Pipe 原版链解析 player.js/embed 页的默认抓取 UA（对齐 PipePipe DownloaderImpl.USER_AGENT）。 */
+  const val PipeFetchUserAgent =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
   /**
    * 移动端 Chrome UA（对齐 FreeTubeAndroid——它在 Android 真机上跑原生 WebView，UA/context/VM
    * 全链路一致地移动，YouTube 才能把 guest token 绑定到真实设备会话。我们此前把 UA/context/VM

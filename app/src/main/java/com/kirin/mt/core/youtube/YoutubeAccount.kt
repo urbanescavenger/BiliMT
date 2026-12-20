@@ -77,7 +77,11 @@ object YoutubeAuth {
    * `SAPISIDHASH ts_hash SAPISID1PHASH ts_hash SAPISID3PHASH ts_hash`；
    * cookie 有 DATASYNC_ID 时附带 userSessionId 与 `_u` 后缀。
    */
-  fun authorizationHeader(cookie: String?, origin: String = Origin): String? {
+  fun authorizationHeader(
+    cookie: String?,
+    origin: String = Origin,
+    userSessionIdOverride: String? = null,
+  ): String? {
     val map = parseCookies(cookie)
     val schemes = arrayOf("SAPISIDHASH", "SAPISID1PHASH", "SAPISID3PHASH")
     val values = arrayOf(
@@ -85,7 +89,7 @@ object YoutubeAuth {
       map["__Secure-1PAPISID"],
       map["__Secure-3PAPISID"],
     )
-    val userSessionId = extractUserSessionId(map["DATASYNC_ID"])
+    val userSessionId = userSessionIdOverride ?: extractUserSessionId(map["DATASYNC_ID"])
     val ts = (System.currentTimeMillis() / 1000L).toString()
     val parts = ArrayList<String>(3)
     for (i in schemes.indices) {
@@ -147,6 +151,10 @@ object YoutubeAuth {
 class YoutubeAccountStore(context: Context) {
   private val appContext = context.applicationContext
 
+  /** P11-382:登录态变更回调（登录/退出/还原后让 Pipe 的 Local DOM PO minter 以新 cookie 重建）。 */
+  @Volatile
+  var onAccountChanged: (() -> Unit)? = null
+
   val account: Flow<YoutubeAccount> = appContext.biliDataStore.data.map { prefs ->
     YoutubeAccount(
       cookie = prefs[Keys.Cookie],
@@ -167,6 +175,7 @@ class YoutubeAccountStore(context: Context) {
         prefs[Keys.PoToken] = poToken.trim()
       }
     }
+    runCatching { onAccountChanged?.invoke() }
   }
 
   suspend fun clear() {
@@ -174,6 +183,7 @@ class YoutubeAccountStore(context: Context) {
       prefs.remove(Keys.Cookie)
       prefs.remove(Keys.PoToken)
     }
+    runCatching { onAccountChanged?.invoke() }
   }
 
   private object Keys {

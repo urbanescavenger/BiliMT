@@ -103,6 +103,11 @@ internal data class SabrSession(
    * 全程停在 720p(日志 `up=4` 说明它看得见上面 4 档却选不了);手机端「钉死 144p」同源。
    */
   val fromHarvestMaterial: Boolean = false,
+  /**
+   * P11-382: Pipe 原版链会话 —— SABR POST 只带 PipePipe 的 4 个头（Content-Type/Accept/
+   * Accept-Encoding/User-Agent），不带 Origin/Referer/cookie/visitor。
+   */
+  val minimalPostHeaders: Boolean = false,
 ) {
   /** alpha.29:按 itag 查多清晰度 FormatId;查不到回退默认 [videoFormatId](同 itag 时)。 */
   /** alpha.29:按 itag 查多清晰度 FormatId;查不到回退默认 [videoFormatId](同 itag 时)。 */
@@ -160,6 +165,8 @@ internal data class SabrSession(
        * (STANDARD/URL_SAFE 不一致 → `sabr.malformed_config`)。null = 走 [poTokenB64] 解码(老行为)。
        */
       poTokenBytesOverride: ByteArray? = null,
+      /** P11-382: Pipe 原版链会话（SABR POST 仅 PipePipe 同款 4 个头）。 */
+      minimalPostHeaders: Boolean = false,
     ): SabrSession {
       // sabrUrl 加 alr=yes + cpn(对齐 FreeTube Watch.js L1619-1620 + SabrSchemePlugin 追加 rn)。cpn = 16 随机字节 base64url
       val usedCpn = cpn ?: randomCpn()
@@ -177,7 +184,11 @@ internal data class SabrSession(
       // → 服务端判 sabr.malformed_config(alpha.72 真机全黑)。对齐 LibreTube SabrManifest URL_SAFE 解码。
       val ustreamer = Base64.decode(ustreamerConfigB64, Base64.URL_SAFE)
       Log.i(tag, "SabrSession: sabrUrl=${withParams.take(200)}... poToken=${po.size}B ustreamerCfg=${ustreamer.size}B cpn=$usedCpn audio=$audioFormatId video=$videoFormatId videoFormats=${videoFormats.size} audioTracks=${audioTracks.size} ua=${userAgent.take(40)} cookie=${cookieHeader.length}B visitor=${visitorData.length}B")
-      return SabrSession(withParams, po, ustreamer, clientInfo, audioFormatId, videoFormatId, videoFormats, audioTracks, userAgent, cookieHeader, visitorData, usedCpn)
+      return SabrSession(
+        withParams, po, ustreamer, clientInfo, audioFormatId, videoFormatId, videoFormats,
+        audioTracks, userAgent, cookieHeader, visitorData, usedCpn,
+        minimalPostHeaders = minimalPostHeaders,
+      )
     }
 
     /**

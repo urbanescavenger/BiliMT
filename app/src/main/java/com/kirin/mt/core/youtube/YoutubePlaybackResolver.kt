@@ -29,6 +29,8 @@ import com.kirin.mt.core.youtube.sabr.UmpReader
 import com.kirin.mt.core.youtube.sabr.websafeBase64ToBytes
 import android.net.Uri
 import com.kirin.mt.core.youtube.newpipe.NewPipePoTokenGenerator
+import com.kirin.mt.core.youtube.pipe.LocalDomPoTokenProvider
+import com.kirin.mt.core.youtube.pipe.PipeYoutubePlayer
 import com.kirin.mt.core.youtube.piped.PipedClient
 import com.kirin.mt.core.youtube.piped.PipedStreams
 import com.kirin.mt.core.youtube.piped.PipedStream
@@ -92,6 +94,9 @@ class YoutubePlaybackResolver(
   private val sabrHarvester: YoutubeSabrHarvester? = null,
   /** 已登录的 YouTube 账号：有登录态时优先走 VISIONOS 直链(登录身份播放)，匿名默认链路保持不变。 */
   private val youtubeAccountStore: YoutubeAccountStore? = null,
+  /** P11-382: Pipe 原版链（PipePipe MWEB player + Local DOM PO token + WebView ejs decoder）。null = 未注入。 */
+  private val pipeYoutubePlayer: PipeYoutubePlayer? = null,
+  private val pipePoTokenProvider: LocalDomPoTokenProvider? = null,
 ) {
 
   /** 从 player base.js 提取的 signatureTimestamp（对齐 youtubei.js Player.ts #getSignatureTimestamp）。 */
@@ -182,7 +187,7 @@ class YoutubePlaybackResolver(
     // P11-377: Pipe 路径=登录态 MWEB /player + yt-dlp/ejs 0.9.0 solver + 自己的 /player URL SABR
     // （完全走 PipePipe 成熟链，不复用 harvest 材料 URL）。单独一档便于验证，成功后吸收进默认链。
     val pipeFirst = deliveryPriority == YoutubeDeliveryPriority.Pipe
-    val webSabrPathFirst = webSabrFirst || pipeFirst
+    val webSabrPathFirst = webSabrFirst
 
     // ── P11-342:visionOS 直链档(播放优先级第 4 档)——选中时**最优先**直通 ──
     // GAPIS base + visionOS UA 匿名签名直链,免 PO token/WebView/n 解密(RAK 实测普通+attestation
@@ -232,6 +237,29 @@ class YoutubePlaybackResolver(
         return@withContext directInfo
       }
       Log.w(Tag, "direct 臂 $armLabel 未产出 → 落现有链(Piped/WEB-SABR/NewPipe/WEB last resort)")
+    }
+
+    // ── P11-382: Pipe 优先档 —— PipePipe 原版链路（不再走 harvest/arm B/旧 solver）──
+    // PipePipe 流程：全局 Local DOM minter（启动预热）铸 content-bound PO token → WebView ejs decoder
+    // 取 playerId/signatureTimestamp 并解 sig/n → MWEB /player → SabrSession。取消原样重抛、不判死。
+    if (pipeFirst) {
+      val pipe = runCatchingCancellable {
+        buildPipeSabrPlayback(
+          videoId = videoId,
+          request = request,
+          youtubeDefaultQuality = youtubeDefaultQuality,
+          youtubeStartQuality = youtubeStartQuality,
+          codecPreference = codecPreference,
+        )
+      }.onFailure {
+        Log.w(Tag, "Pipe(MWEB) 原版链异常: ${it::class.simpleName}: ${it.message}", it)
+      }.getOrNull()
+      if (pipe != null) {
+        YoutubeLoadProgress.emit(YoutubeLoadStep.Connect)
+        Log.i(Tag, "Pipe(MWEB) 优先(用户设置) → playback ready: videoId=$videoId sid=${pipe.second} → sabr:// DASH")
+        return@withContext pipe.first
+      }
+      Log.w(Tag, "Pipe(MWEB) 原版链失败 → 落 NewPipe 主链(SABR→DASH 兜底)")
     }
 
     // ── Piped 后端 opt-in（实验:对齐 LibreTube 默认 Piped 路径,修 RELOAD_PLAYER_RESPONSE 死循环）──
@@ -324,9 +352,9 @@ class YoutubePlaybackResolver(
       replayHarvestCapture(staleWebCapture)
     }
 
-    val webSabrInPlay = webSabrPathFirst ||
+    val webSabrInPlay = !pipeFirst && (webSabrPathFirst ||
       SabrStreamRegistry.reloadCount(videoId) > 0 ||
-      SabrStreamRegistry.isDashFallbackFailed(videoId)
+      SabrStreamRegistry.isDashFallbackFailed(videoId))
     // P11-145:token 三臂(P11-144 的「材料派/自造派」二臂已被 r2030 判读 —— 材料 URL 会话即使 token
     // 状态 `status=1` ×19 也只供 251/399,格式墙与会话 URL 绑死、与 token 无关;会话侧从此固定走
     // 我们自己的 /player,只留 token 一个变量)。
@@ -352,9 +380,6 @@ class YoutubePlaybackResolver(
     // null → 会话回落自铸 token ⇒ 行为与臂 A 相同。**没有任何一条分支会让可播性变差。**
     val webSabrTokenArm: Int = when {
       !webSabrInPlay -> 0
-      // P11-377: Pipe 路径 = 臂 B（自己的 MWEB /player URL + 完整格式阶梯 + harvest 页面真 token +
-      // 新 EJS solver 解 n）——对齐 PipePipe 的 /player + decoder 流程，避开材料 URL 的格式墙。
-      pipeFirst -> 1
       // P11-375: 登录态 WEB 走臂 D——直接用 harvest WebView（已带账号登录态）捕获的完整材料
       // （URL 已由浏览器 WASM transform 过 n，另含页面真 token/ustreamerConfig/cpn/leading bytes），
       // 跳过本机 n-decrypt solver，取流走已验证的 SABR 材料会话。
@@ -534,7 +559,7 @@ class YoutubePlaybackResolver(
       // SABR——空 pot 重建必再 RELOAD,不放——→ DASH 403 → 又烧一轮 auto-retry 才到 WEB-SABR,
       // ~60s 才恢复;而 WEB-SABR pot=128B 一把过)。WEB-SABR 失败标记 [markWebSabrFailed] 后落
       // DASH/HLS,原 isDashFallbackFailed 通道不变。
-      val webSabrDue =
+      val webSabrDue = !pipeFirst &&
         // P11-147:四臂实验未试满时,判死标记让位给轮换(否则臂 B/C/D 在兜底路上同样轮不到);
         // 试满四臂后恢复原语义(标记即跳过)。
         // P11-150:与上面同一口径 —— 只有实验打开时才让判死标记让位给轮换。
@@ -548,7 +573,7 @@ class YoutubePlaybackResolver(
           buildWebSabrFallback(
             videoId, webSabrPoToken, signatureTimestamp, request,
             youtubeDefaultQuality, youtubeStartQuality, deadlineMs, webSabrTokenArm,
-            useMweb = pipeFirst,
+            useMweb = false,
           )
         }.onFailure {
           // P11-125:同上——兜底段失败也必须留证。
@@ -2544,24 +2569,14 @@ class YoutubePlaybackResolver(
     audioOnly: Boolean,
   ): ResolvedDownload? {
     val videoId = request.bvid
-    val token = awaitMobileMinter(videoId) ?: botGuard.generatePoToken(videoId)
-    if (token == null) {
-      Log.w(Tag, "resolveForDownload Pipe MWEB: no poToken → abort")
-      return null
-    }
-    val sts = resolveSignatureTimestamp(videoId)
     // 下载不需要起播锁/单轨偏好：清 preferredQualityId 让 manifest 带全阶梯，再按 maxHeight 挑。
     val buildReq = request.copy(preferredQualityId = null)
-    val built = buildWebSabrFallback(
+    val built = buildPipeSabrPlayback(
       videoId = videoId,
-      poToken = token,
-      signatureTimestamp = sts,
       request = buildReq,
       youtubeDefaultQuality = YoutubeDefaultQuality.Auto,
       youtubeStartQuality = YoutubeStartQuality.Auto,
-      deadlineMs = 0L,
-      tokenArm = 1,
-      useMweb = true,
+      codecPreference = YoutubeCodecPreference.Auto,
     ) ?: return null
     val (playback, sid) = built
     val session = SabrStreamRegistry.get(sid)?.session ?: run {
@@ -3271,6 +3286,139 @@ class YoutubePlaybackResolver(
       if (System.currentTimeMillis() >= deadline) return null
       delay(600L)
     }
+  }
+
+  /**
+   * P11-382: Pipe 优先档原版链路（完整复刻 PipePipe）：
+   * Local DOM PO token（启动预热的常驻 minter，不走 watch 页 harvest）→ 预热的 WebView ejs decoder
+   * 取 playerId/signatureTimestamp 并批量解 sig/n → MWEB `/player`（PipePipe 同款 body/headers）→
+   * `SabrSession`（MWEB clientInfo en-US/US、poToken 字节、cpn 与 /player 同源、无 cookie/visitor 头）。
+   */
+  private suspend fun buildPipeSabrPlayback(
+    videoId: String,
+    request: PlaybackRequest,
+    youtubeDefaultQuality: YoutubeDefaultQuality,
+    youtubeStartQuality: YoutubeStartQuality,
+    codecPreference: YoutubeCodecPreference,
+  ): Pair<PlaybackInfo, String>? {
+    val pipePlayer = pipeYoutubePlayer
+    if (pipePlayer == null) {
+      Log.w(Tag, "Pipe(MWEB): pipeYoutubePlayer 未注入 → abort")
+      return null
+    }
+    val res = runCatchingCancellable { pipePlayer.fetch(videoId) }.getOrElse { e ->
+      Log.w(Tag, "Pipe(MWEB): fetch failed: ${e::class.simpleName}: ${e.message}")
+      return null
+    }
+    val raws = res.raws
+    val videoRaws = raws.filter { (it.intOrNull("height") ?: 0) > 0 }
+    val audioRaws = raws.filter { (it.stringOrNull("mimeType") ?: "").startsWith("audio/") }
+    if (videoRaws.isEmpty() || audioRaws.isEmpty()) {
+      Log.w(Tag, "Pipe(MWEB): missing streams(video=${videoRaws.size} audio=${audioRaws.size}) → abort")
+      return null
+    }
+    val startHeight = youtubeStartQuality.startHeight
+    val defaultMaxHeight = youtubeDefaultQuality.maxHeight
+    val heightCap = startHeight ?: defaultMaxHeight
+    val defaultItag = heightCap?.let { cap ->
+      videoRaws.filter { (it.intOrNull("height") ?: 0) in 1..cap }
+        .maxByOrNull { it.intOrNull("height") ?: 0 }?.intOrNull("itag")
+    } ?: videoRaws.minByOrNull { it.intOrNull("height") ?: 0 }?.intOrNull("itag")
+    val firstVideo = defaultItag?.let { t -> videoRaws.firstOrNull { (it.intOrNull("itag") ?: 0) == t } }
+      ?: videoRaws.firstOrNull()
+    val firstAudio = audioRaws.firstOrNull { isOriginalAudioRaw(it) } ?: audioRaws.firstOrNull()
+    if (firstVideo == null || firstAudio == null) {
+      Log.w(Tag, "Pipe(MWEB): missing streams(video=${firstVideo != null} audio=${firstAudio != null}) → abort")
+      return null
+    }
+    val sabrAudioTracks = audioRaws.map { raw ->
+      val at = raw.obj("audioTrack")
+      val xt = SabrProto.parseFormatXtags(raw.stringOrNull("xtags"))
+      SabrAudioTrack(
+        id = at?.stringOrNull("id") ?: "default",
+        languageCode = xt["lang"] ?: raw.stringOrNull("language"),
+        displayName = at?.stringOrNull("displayName"),
+        isDefault = isOriginalAudioRaw(raw),
+        formatId = rawToSabrFormatId(raw, 0),
+      )
+    }.distinctBy { it.id }
+    val preferredAudio = request.preferredAudioTrackId?.let { id ->
+      sabrAudioTracks.firstOrNull { it.id == id }
+    }
+    if (preferredAudio != null) {
+      Log.i(
+        Tag,
+        "Pipe(MWEB) audio switch: track=${preferredAudio.id}(${preferredAudio.displayName ?: preferredAudio.languageCode}) " +
+          "→ audio=itag${preferredAudio.formatId.itag}",
+      )
+    }
+    val vFmt = rawToSabrFormatId(firstVideo, firstVideo.intOrNull("height") ?: 0)
+    val aFmt = preferredAudio?.formatId ?: rawToSabrFormatId(firstAudio, 0)
+    // PipePipe `YoutubeSabrRequestHelper.buildClientInfo`: clientName=2, clientVersion, en-US/US，
+    // 其余字段留空。
+    val sessionClientInfo = com.kirin.mt.core.youtube.sabr.ClientInfoInput(
+      clientName = YoutubeConstants.MwebClientNameId.toIntOrNull() ?: 2,
+      clientVersion = res.clientVersion,
+      acceptLanguage = "en-US",
+      acceptRegion = "US",
+    )
+    val session = SabrSession.fromSabrData(
+      sabrUrl = res.serverAbrStreamingUrl,
+      poTokenB64 = res.poTokenB64,
+      ustreamerConfigB64 = res.ustreamerConfigB64,
+      clientInfo = sessionClientInfo,
+      audioFormatId = aFmt,
+      videoFormatId = vFmt,
+      userAgent = YoutubeConstants.MwebUserAgent,
+      // PipePipe SABR POST 只有 Content-Type/Accept/Accept-Encoding/User-Agent 四个头（无 cookie/visitor）。
+      cookieHeader = "",
+      visitorData = "",
+      cpn = res.cpn,
+      videoFormats = videoRaws.map { rawToSabrFormatId(it, it.intOrNull("height") ?: 0) },
+      audioTracks = sabrAudioTracks,
+      poTokenBytesOverride = res.poTokenBytes,
+      minimalPostHeaders = true,
+    )
+    Log.i(
+      Tag,
+      "Pipe(MWEB) token: ${describeTokenShape(session.poToken)} " +
+        "clientVersion=${res.clientVersion} player=${res.playerId} sts=${res.signatureTimestamp} " +
+        "(ust=${session.ustreamerConfig.size}B cpn=${session.cpn})",
+    )
+    val tokenProvider = pipePoTokenProvider
+    // 对齐 PipePipe `SabrAttestationRetryHandler`: token 被拒后作废旧代次 minter、由新 minter 重铸。
+    val refreshPoToken: suspend () -> ByteArray? = {
+      if (tokenProvider == null) {
+        null
+      } else {
+        tokenProvider.generationOf(res.poTokenBytes)?.let { tokenProvider.invalidate(it) }
+        runCatchingCancellable { tokenProvider.mintPlayerPoToken(videoId).token }.getOrNull()
+      }
+    }
+    val sid = SabrStreamRegistry.registerByVideoId(
+      videoId, session, SabrClient(httpClient),
+      refreshPoToken = refreshPoToken,
+    )
+    SabrStreamRegistry.resetReloadCount(videoId)
+    Log.i(
+      Tag,
+      "Pipe(MWEB) playback ready: sid=$sid poToken=${session.poToken.size}B " +
+        "ustreamerCfg=${res.ustreamerConfigB64.length}B video=itag${vFmt.itag}(${vFmt.height}p) " +
+        "audio=itag${aFmt.itag} videoFormats=${videoRaws.size} dur=${res.durationMs}ms",
+    )
+    val subtitleTracks = webPlayerSubtitleTracks(res.player, res.poTokenB64)
+    return buildSabrPlaybackInfo(
+      request = request,
+      videoId = videoId,
+      durationMs = res.durationMs,
+      raws = raws,
+      sabrSession = session,
+      sid = sid,
+      subtitleTracks = subtitleTracks,
+      youtubeDefaultQuality = youtubeDefaultQuality,
+      youtubeStartQuality = youtubeStartQuality,
+      codecPreference = codecPreference,
+    ) to sid
   }
 
   private suspend fun buildWebSabrFallback(

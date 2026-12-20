@@ -2339,9 +2339,12 @@ internal class SabrMediaFetcher(
       .apply {
         if (session.cookieHeader.isNotBlank()) header("Cookie", session.cookieHeader)
         if (session.visitorData.isNotBlank()) header("X-Goog-Visitor-Id", session.visitorData)
+        // P11-382: Pipe 原版链 SABR POST 只有 PipePipe 的 4 个头，不带 Origin/Referer。
+        if (!session.minimalPostHeaders) {
+          header("Origin", "https://www.youtube.com")
+          header("Referer", "https://www.youtube.com/")
+        }
       }
-      .header("Origin", "https://www.youtube.com")
-      .header("Referer", "https://www.youtube.com/")
       .build()
     val t0 = SystemClock.elapsedRealtime()
     // alpha.9Z:发请求前快照 gap 起点(上次 fetch 结束)与当时的缓冲水位,供 gap 计时(见 recordFetchGap)。

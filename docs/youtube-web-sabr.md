@@ -3116,6 +3116,55 @@ track 的 `bufferedThrough = next-1`(我们 P11-111 已对齐)。
 - 另:Android 16 上 Compose 每帧 `setRequestedFrameRate(NaN)` 被框架打 2 行/帧(约 120 行/秒),
   10MB 滚动日志约 37 分钟顶满并冲掉前面「能播」片段 → P11-381 在 `LogCatcherUtil` 过滤该行。
 
+### 5.11.37 P11-382: Pipe 路径完全复刻 PipePipe 原版(2026-12-20)
+
+**背景**：14:46 手机日志(dev.r2459)显示 Pipe 档旧实现起播总耗时 ~42s~1min：详情形 1.6s +
+botGuard 6.2s + mobile minter 5.8s + resolvePlayerJs 3.7s + harvest 17.7s(冷启桩→真 token) +
+/player 1s + solver 8.5s+；用户按 BACK 取消 solver 还被 `markWebSabrFailed` 永久拉黑本进程该视频。
+对照 PipePipe v5.7.0 源码(`PipePipeClient/…/App.java`、`SharedWebViewRuntime.java`、
+`LocalDomPoTokenProvider.kt`、`WebViewJavaScriptDecoder.java`、`SabrAttestationRetryHandler.java`；
+`PipePipeExtractor/…/YoutubeStreamExtractor.java`、`YoutubeParsingHelper.java`、`YoutubeSabrRequestHelper.java`)：
+PipePipe 没有 watch 页 harvest、没有取消判死；启动预热常驻 WebView + 全局 Local DOM PO minter，
+n/sig 用预热的 ejs decoder + player.js 磁盘缓存；被拒 token 自动 invalidate 旧代次 minter 重铸。
+
+**改动(本轮，仅 Pipe 档)**：新增 `core/youtube/pipe/` 四个原版移植文件 + 资产：
+1. `SharedWebViewRuntime.kt`(+资产 `youtube/sabr_po_token.js`)：进程级常驻无头 WebView，
+   本地文档 loadDataWithBaseURL 到 youtube.com、blockNetworkLoads、UA 去掉 `wv` 并补 `Mobile`、
+   JS 桥 `PipePipeWebViewBridge`；提供阻塞/异步 evaluateJavascript、ready latch 重试。
+2. `LocalDomPoTokenProvider.kt` + `YoutubePageAttestationBootstrap.kt`：启动后台预热——GET
+   `https://www.youtube.com/?app=desktop&persist_app=1`(带登录 cookie)解析 ytcfg + `window.ytAtN`
+   BotGuard challenge → 常驻 WebView 跑本地 DOM BotGuard → JNN GenerateIT → 建持久 minter；
+   点播 `getPlayerPoToken(videoId)` 直接在常驻 WebView 铸 content-bound token
+   (`pipepipeSabrObtainPoToken`)；带 generation 追踪，`invalidate(generation)` 换新 minter。
+3. `WebViewJavaScriptDecoder.kt`(+资产 `youtube/ejs/yt.solver.{polyfills.es5,lib.es5.min,core.es5.min}.js`)：
+   常驻 WebView 内 ejs ES5 solver；playerId/signatureTimestamp 24h 缓存 + player.js 磁盘缓存；
+   首次 Activity resume 后 prewarm；`decodeBatch` 一次解全部 sig + n。
+4. `PipeYoutubePlayer.kt`：按 PipePipe 同款构造 MWEB `/player` 请求(body: context.client
+   clientName=MWEB/clientVersion/visitorData + playbackContext.contentPlaybackContext
+   html5Preference/signatureTimestamp + serviceIntegrityDimensions.poToken + cpn/videoId；
+   headers: X-YouTube-Client-Name=2、X-Youtube-Client-Version=clientVersion、登录态
+   Cookie + SAPISIDHASH Authorization(带 userSessionId) + X-Origin + DNT)，校验
+   playability=OK 与 videoDetails.videoId，解 `serverAbrStreamingUrl` 的 n 后返回材料。
+5. `YoutubePlaybackResolver`：Pipe 档在 `resolve` 开头走 `buildPipeSabrPlayback`（不再执行
+   botGuard/mobile minter/旧 solver/harvest）；SabrSession 用 MWEB clientInfo(clientName=2、
+   en-US/US)、poToken 字节、与 /player 同源 cpn、空 cookie/visitor；`refreshPoToken` 走 LocalDom
+   代次 invalidate + 重铸；取消(CancellationException)原样重抛、不写 `markWebSabrFailed`；
+   WEB-SABR 兜底路径不再接管 Pipe 档；下载解析复用同一链路；账号登录/退出/还原触发 minter invalidate。
+6. `AppContainer`：构造/注入上述组件；`startYoutubeHarvestPrewarm` 在 Pipe 档改为预热
+   SharedWebViewRuntime + LocalDom minter + decoder(仍等启动稳定后跑，避启动高峰)。
+
+**保留未改**：SABR 流媒体层仍用现有 `SabrMediaFetcher/SabrClient`(已移植、status=1 可用)；
+PipePipe 的 SabrDashMediaSource/SabrMediaBridge 播放器层不在本轮范围内。WEB-SABR/NewPipe 主链行为不变。
+
+**判据(真机)**：点播 Pipe 档日志顺序：
+①启动后见 `youtube pipe prewarm start/done`(或首次点播 `Global PO minter ready ... binding=CONTENT/SESSION`)；
+②`BiliMT:YtPipeDecoder metadata=... source=disk ...`(player 缓存命中)与 `BiliMT:YtPipePlayer fetch ...`；
+③`Pipe(MWEB) playback ready ...` 后 `SabrSession` / `首笔 STREAM_PROTECTION_STATUS status=1`，首帧正常；
+④点播后按 BACK 不应出现 `markWebSabrFailed`，重新点播仍走 Pipe。
+**否证**：①首笔 status=3/2 且 invalidate 后仍失败 ⇒ 检查 LocalDom token 形态/登录 cookie(短 V1L)；
+②`V8 error`/`Could not find YouTube player ID` ⇒ decoder 资产/embed 页风控，查日志换 iframe/缓存；
+③仍耗 40s+ ⇒ 看 prewarm 是否没赶上或 LocalDom init 失败回落。
+
 ## 6. 实现计划:打通 WEB-SABR(P11-117 / P11-118)
 
 > 验收目标:`STREAM_PROTECTION_STATUS status=1` 出现在 WEB 会话,会话寿命 >30s,起播后 60s 内零 `Playback error`。
