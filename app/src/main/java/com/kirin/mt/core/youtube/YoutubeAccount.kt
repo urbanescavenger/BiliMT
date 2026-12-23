@@ -2,11 +2,13 @@ package com.kirin.mt.core.youtube
 
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.kirin.mt.core.storage.biliDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -18,9 +20,16 @@ import java.security.MessageDigest
 data class YoutubeAccount(
   val cookie: String? = null,
   val poToken: String? = null,
+  /** 设置页开关：false=暂停使用已保存登录态，但凭据仍保留（再次打开直接恢复，不要求重新登录）。 */
+  val enabled: Boolean = true,
 ) {
-  val isLoggedIn: Boolean
+  /** 本地确实存有结构有效的登录 cookie（与开关状态无关）。 */
+  val hasCredentials: Boolean
     get() = YoutubeAuth.isAuthenticatedCookie(cookie)
+
+  /** 实际生效的登录态：开关打开且已保存凭据仍有效。 */
+  val isLoggedIn: Boolean
+    get() = enabled && hasCredentials
 
   /**
    * 登录 cookie 里携带的 VISITOR_INFO1_LIVE——仅当其是长 visitorData proto 时可用。
@@ -159,9 +168,11 @@ class YoutubeAccountStore(context: Context) {
     YoutubeAccount(
       cookie = prefs[Keys.Cookie],
       poToken = prefs[Keys.PoToken],
+      enabled = prefs[Keys.Enabled] ?: true,
     )
   }
 
+  /** 登录成功/备份还原：保存凭据并自动启用。 */
   suspend fun save(cookie: String?, poToken: String?) {
     appContext.biliDataStore.edit { prefs ->
       if (cookie.isNullOrBlank()) {
@@ -174,14 +185,57 @@ class YoutubeAccountStore(context: Context) {
       } else {
         prefs[Keys.PoToken] = poToken.trim()
       }
+      if (cookie.isNullOrBlank()) {
+        prefs.remove(Keys.Enabled)
+      } else {
+        prefs[Keys.Enabled] = true
+      }
     }
     runCatching { onAccountChanged?.invoke() }
+  }
+
+  /** 开关关闭/打开：只改启用标记，不删除已保存凭据。 */
+  suspend fun setEnabled(enabled: Boolean) {
+    appContext.biliDataStore.edit { prefs ->
+      if (prefs[Keys.Cookie].isNullOrBlank()) {
+        prefs.remove(Keys.Enabled)
+      } else {
+        prefs[Keys.Enabled] = enabled
+      }
+    }
+    runCatching { onAccountChanged?.invoke() }
+  }
+
+  /**
+   * 打开开关时调用：已保存凭据仍有效则直接恢复使用（无需重登）；
+   * 没有凭据或凭据已失效返回 false，由调用方进入登录流程。
+   */
+  suspend fun restoreOrInvalidate(): Boolean {
+    val current = account.first()
+    if (current.hasCredentials) {
+      setEnabled(true)
+      return true
+    }
+    discardIfInvalid()
+    return false
+  }
+
+  /**
+   * 只有已保存的 cookie 确实失效（不再具备登录 cookie 结构）时才丢弃；
+   * 开关关闭不算失效，凭据保留。
+   */
+  suspend fun discardIfInvalid(): Boolean {
+    val invalid = account.first().let { it.cookie?.isNotBlank() == true && !it.hasCredentials }
+    if (!invalid) return false
+    clear()
+    return true
   }
 
   suspend fun clear() {
     appContext.biliDataStore.edit { prefs ->
       prefs.remove(Keys.Cookie)
       prefs.remove(Keys.PoToken)
+      prefs.remove(Keys.Enabled)
     }
     runCatching { onAccountChanged?.invoke() }
   }
@@ -189,17 +243,6 @@ class YoutubeAccountStore(context: Context) {
   private object Keys {
     val Cookie = stringPreferencesKey("youtube_account_cookie")
     val PoToken = stringPreferencesKey("youtube_account_po_token")
-  }
-}
-
-/** 退出登录：清本地登录态 + 清 WebView YouTube cookie（避免登录 cookie 残留影响匿名链路）。 */
-suspend fun clearYoutubeAccount(store: YoutubeAccountStore) {
-  store.clear()
-  withContext(Dispatchers.Main) {
-    runCatching {
-      val cm = CookieManager.getInstance()
-      cm.removeAllCookies(null)
-      cm.flush()
-    }
+    val Enabled = booleanPreferencesKey("youtube_account_enabled")
   }
 }

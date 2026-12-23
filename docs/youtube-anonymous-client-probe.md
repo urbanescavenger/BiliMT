@@ -348,3 +348,8 @@ poToken) + InnerTubeClient 已登录时自动带 Cookie + Authorization: SAPISID
 SAPISID3PHASH(对齐 yt-dlp/PipePipe) + X-Origin + cookie VISITOR_INFO1_LIVE 作 visitorData;
 WebDAV 备份还原新增 YoutubeAccount 项(bilitv/youtube_session.json,默认不勾选),还原同步
 WebView cookie。匿名主链保留;退出登录清 WebView cookie 防登录态泄漏到匿名链路。
+
+**2026-12-23 更新(P11-383)**:设置页「YouTube 账号登录」开关关闭不再删除已保存凭据(仅 `enabled=false`
+暂停使用)，重新打开时凭据结构仍有效就直接恢复启用、不要求重新登录；只有启动清理/打开开关时发现
+cookie 已不具备登录态结构(失效)才丢弃。`isLoggedIn = enabled && hasCredentials`，各请求链自动按
+开关状态决定是否携带登录态。

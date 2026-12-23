@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
  * 3. 在同一个 WebView 打开 watch 页，截 googlevideo/videoplayback 的 `pot` 参数；
  * 4. 保存 cookie + poToken 到 YoutubeAccountStore，后续 InnerTube 请求带登录态。
  *
- * 仅用于可选兜底；退出登录由设置页调用 clearYoutubeAccount 清 WebView cookie。
+ * 仅用于可选兜底；设置页关闭登录开关只暂停使用已保存凭据，凭据失效时才会丢弃。
  */
 class YoutubeLoginActivity : ComponentActivity() {
   private val logTag = "BiliMT:YoutubeLogin"

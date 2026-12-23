@@ -162,10 +162,17 @@ class SettingsActivity : ComponentActivity() {
                 authRepository = appContainer.authRepository,
                 youtubeAccount = youtubeAccount,
                 onYoutubeLogin = {
-                  com.kirin.mt.ui.settings.YoutubeLoginActivity.start(this@SettingsActivity)
+                  scope.launch {
+                    // 已保存凭据仍有效就直接恢复启用，不重新登录；失效/无凭据才进登录页。
+                    val restored = appContainer.youtubeAccountStore.restoreOrInvalidate()
+                    if (!restored) {
+                      com.kirin.mt.ui.settings.YoutubeLoginActivity.start(this@SettingsActivity)
+                    }
+                  }
                 },
                 onYoutubeLogout = {
-                  scope.launch { com.kirin.mt.core.youtube.clearYoutubeAccount(appContainer.youtubeAccountStore) }
+                  // 关闭开关只暂停使用登录态，保留已保存凭据，避免重新打开又被要求登录。
+                  scope.launch { appContainer.youtubeAccountStore.setEnabled(false) }
                 },
                 onOpenFollows = { followScreen = it },
                 onLogin = { startActivity(android.content.Intent(this@SettingsActivity, LoginActivity::class.java)) },

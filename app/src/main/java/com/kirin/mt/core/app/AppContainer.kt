@@ -341,6 +341,20 @@ class AppContainer(context: Context) {
   )
 
   /**
+   * 启动清理 YouTube 账号存储：只有已保存凭据确实失效时才丢弃（开关关闭状态保留凭据）。
+   * fire-and-forget；失效时日志只记结果，不打印 cookie 值。
+   */
+  fun sanitizeYoutubeAccountOnStartup() {
+    applicationScope.launch {
+      runCatching { youtubeAccountStore.discardIfInvalid() }
+        .onSuccess { discarded ->
+          if (discarded) Log.i(LogTag, "youtube account discarded (stored credentials invalid)")
+        }
+        .onFailure { error -> Log.w(LogTag, "youtube account sanitize failed: ${error.message}") }
+    }
+  }
+
+  /**
    * 预热 api.bilibili.com 连接:启动后后台发一个轻量请求(BuvidSpi — 未登录可用,body 小,
    * 顺便预拉 buvid 种子),把 DNS+TCP+TLS 握手提前做完,连接进 OkHttp 连接池保留 ~5min。
    * 之后首开 UP 主主页等接口省掉冷建连的几百毫秒。HTTP/2 下同 host 后续请求复用此连接。

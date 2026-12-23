@@ -44,6 +44,8 @@ class BiliTvApplication : Application(), ImageLoaderFactory {
     // 会话中途不换(visitor 是 PO token/SABR/cookie 的绑定锚点),只在进程边界换。
     YoutubeSessionReset.resetOnProcessStart()
     appContainer = AppContainer(this)
+    // 只有已保存的 YouTube 账号凭据失效才丢弃；关闭登录开关不删凭据。
+    appContainer.sanitizeYoutubeAccountOnStartup()
     // 订阅设置流同步「崩溃日志自动上报」开关到 Crashlytics 采集开关(默认关)
     FirebaseLogSender.bindAutoReport(appContainer.appSettingsStore)
     // path C:初始化 NewPipeExtractor fork(YouTube 服务 + PoTokenProvider)。必须在任何

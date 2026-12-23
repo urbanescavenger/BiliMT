@@ -1215,11 +1215,18 @@ fun BiliTvApp(
                 channels = youtubeChannels,
                 youtubeAccount = youtubeAccount,
                 onYoutubeLogin = {
-                  com.kirin.mt.ui.settings.YoutubeLoginActivity.start(context)
+                  coroutineScope.launch {
+                    // 已保存凭据仍有效就直接恢复启用，不重新登录；失效/无凭据才进登录页。
+                    val restored = youtubeAccountStore.restoreOrInvalidate()
+                    if (!restored) {
+                      com.kirin.mt.ui.settings.YoutubeLoginActivity.start(context)
+                    }
+                  }
                 },
                 onYoutubeLogout = {
                   coroutineScope.launch {
-                    com.kirin.mt.core.youtube.clearYoutubeAccount(youtubeAccountStore)
+                    // 关闭开关只暂停使用登录态，保留已保存凭据，避免重新打开又被要求登录。
+                    youtubeAccountStore.setEnabled(false)
                   }
                 },
                 onAddYoutubeChannel = { input ->
