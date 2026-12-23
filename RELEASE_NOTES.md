@@ -2,6 +2,7 @@
 
 ## 目录
 
+- [v4.0.2-alpha.2](#v402-alpha2)
 - [v4.0.2-alpha.1](#v402-alpha1)
 - [v4.0.1](#v401)
 - [v4.0.1-alpha.6](#v401-alpha6)
@@ -445,6 +446,24 @@
 - **普通卡片真实观看进度条**(alpha.1/3):本地按 bvid 记忆播放位置,首页/推荐/搜索/频道/动态等卡片显示看过比例,无进度数据不显示。
 - **YouTube 订阅流提速**(alpha.1):~6.8s→~2.8s(会话预热后台化 + RSS 改 UULF uploads feed)。
 - **设置页清理**(alpha.2):隐藏废弃诊断开关与移动端 TV 专属惰性开关(字段保留)。
+
+---
+
+## v4.0.2-alpha.2
+
+**YouTube 账号登录开关关闭后保留凭据：重新打开直接恢复登录态，不再重复要求登录；仅凭据失效时才丢弃（P11-383）。**
+
+### YouTube 账号登录态持久化（P11-383）
+
+- `YoutubeAccount` 新增持久化 `enabled` 开关与 `hasCredentials`（cookie 登录结构有效），实际登录态改为 `enabled && hasCredentials`，各请求链/播放链自动按开关状态决定是否携带登录态。
+- 设置页「YouTube 账号登录」关闭改为仅 `setEnabled(false)`，不再删除已保存的 cookie/poToken；重新打开时先 `restoreOrInvalidate()`，凭据仍有效就直接恢复启用、不进入登录页，无凭据或已失效才启动登录。
+- 应用启动后台执行 `discardIfInvalid()`，只有保存的 cookie 确实失效（不再具备登录 cookie 结构）才清理；登录成功/WebDAV 还原账号保存凭据时自动启用。
+- TV 设置页与移动端设置页同步接入；移除不再使用的 `clearYoutubeAccount`。
+
+### 验证
+
+- 云编译：run `51373693130` 通过。
+- 真机待验证：登录 → 关闭「YouTube 账号登录」→ 重新打开，应直接恢复登录态不再提示登录。
 
 ---
 
