@@ -538,6 +538,8 @@
     <string name="player_meta_pubdate">Published %1$s</string>
     <string name="player_meta_view_count">%1$s views</string>
     <string name="player_quality_badge">HD</string>
+    <string name="player_quality_auto">Auto</string>
+    <string name="player_quality_auto_with">Auto (%1$s)</string>
     <!-- P11-124: B站 official-layout meta line. -->
     <string name="player_meta_bili_view_count">%1$s plays</string>
     <string name="player_meta_bili_danmaku_count">%1$s danmaku</string>

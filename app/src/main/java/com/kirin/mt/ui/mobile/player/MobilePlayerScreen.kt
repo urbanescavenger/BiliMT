@@ -999,7 +999,13 @@ fun MobilePlayerScreen(
         // P11-131:YouTube 走自己那份解码器;B站 路径在 repository 内部仍用 codecPreference。
         youtubeCodecPreference = youtubePlaybackCodecPreference,
       )
-      selectedQualityId = info.selectedQuality.id
+      // 自动态(YouTube 未锁档)不把解析出的起始档写回 selectedQualityId,否则连播/切集会把
+      // 「自动」固化成那一档(selectedQualityId 一路带进下一个请求)。
+      selectedQualityId = if (resolvedRequest.isYoutube && resolvedRequest.preferredQualityId == null) {
+        null
+      } else {
+        info.selectedQuality.id
+      }
       actualQualityId = info.selectedQuality.id
       // 同源线路短路(P11-343):镜像站的多条线路常解析出同一条 m3u8,切线路重载只会白白
       // 断流重缓冲、画面毫无变化(2026-11-20 真机「切不动」)。目标 URL == 在播 URL、选集
@@ -2176,18 +2182,43 @@ fun MobilePlayerScreen(
             }
           }
         }
+        // 画质「自动」态(对齐 TV / 油管官方):仅 YouTube,preferredQualityId 不锁档 = SABR ABR 自适应。
+        val autoQualitySupported = activeRequest.isYoutube
+        val autoQualityActive = autoQualitySupported && activeRequest.preferredQualityId == null
+        val currentQualityDescription = readyInfo.qualities.firstOrNull { it.id == actualQualityId }?.description
+          ?: readyInfo.selectedQuality.description
         // 画质选中动作:横屏文字入口与竖屏 HD 图标入口共用(选中即重载,续播当前位置)。
         val onQualitySelected: (PlaybackQuality) -> Unit = { q ->
           showQualityMenu = false
-          Log.i(MobilePlayerLogTag, "点清晰度: usingCachedPlayback=$usingCachedPlayback 点=${q.id} '${q.description}' 现播档=$actualQualityId 菜单档数=${readyInfo.qualities.size} bvid=${activeRequest.bvid} cid=${activeRequest.cid}")
-          selectedQualityId = q.id
-          actualQualityId = q.id
-          scope.launch {
-            loadRequest(activeRequest.copy(
-              startPositionMs = player.currentPosition.takeIf { it > 0L }
-                ?: playbackPositionState.longValue,
-              preferredQualityId = q.id,
-            ))
+          if (!autoQualityActive && q.id == actualQualityId) {
+            // 点当前档不重载(用户要求):同档再选一次只关菜单,不重跑 resolve。
+            Log.i(MobilePlayerLogTag, "点当前清晰度,忽略重载: 点=${q.id} '${q.description}' bvid=${activeRequest.bvid}")
+          } else {
+            Log.i(MobilePlayerLogTag, "点清晰度: usingCachedPlayback=$usingCachedPlayback 点=${q.id} '${q.description}' 现播档=$actualQualityId 菜单档数=${readyInfo.qualities.size} bvid=${activeRequest.bvid} cid=${activeRequest.cid}")
+            selectedQualityId = q.id
+            actualQualityId = q.id
+            scope.launch {
+              loadRequest(activeRequest.copy(
+                startPositionMs = player.currentPosition.takeIf { it > 0L }
+                  ?: playbackPositionState.longValue,
+                preferredQualityId = q.id,
+              ))
+            }
+          }
+        }
+        // 选中「自动」:清掉锁档值重跑 resolve,交回 ABR;已在自动态则只关菜单。
+        val onSelectAutoQuality: () -> Unit = {
+          showQualityMenu = false
+          if (!autoQualityActive) {
+            Log.i(MobilePlayerLogTag, "切换清晰度→自动(ABR): bvid=${activeRequest.bvid}")
+            selectedQualityId = null
+            scope.launch {
+              loadRequest(activeRequest.copy(
+                startPositionMs = player.currentPosition.takeIf { it > 0L }
+                  ?: playbackPositionState.longValue,
+                preferredQualityId = null,
+              ))
+            }
           }
         }
         if (fullscreen) {
@@ -2322,9 +2353,13 @@ fun MobilePlayerScreen(
                 PlaybackQualityMenu(
                   qualities = readyInfo.qualities,
                   actualQualityId = actualQualityId,
+                  currentQualityDescription = currentQualityDescription,
+                  autoQualitySupported = autoQualitySupported,
+                  autoQualityActive = autoQualityActive,
                   expanded = showQualityMenu,
                   onDismiss = { showQualityMenu = false },
                   onSelect = onQualitySelected,
+                  onSelectAuto = onSelectAutoQuality,
                   trigger = {
                     TextButton(onClick = { showQualityMenu = true }) {
                       Text(
@@ -2403,9 +2438,13 @@ fun MobilePlayerScreen(
               PlaybackQualityMenu(
                 qualities = qualities,
                 actualQualityId = actualQualityId,
+                currentQualityDescription = currentQualityDescription,
+                autoQualitySupported = autoQualitySupported,
+                autoQualityActive = autoQualityActive,
                 expanded = showQualityMenu,
                 onDismiss = { showQualityMenu = false },
                 onSelect = onQualitySelected,
+                onSelectAuto = onSelectAutoQuality,
                 trigger = {
                   MobilePlayerIconButton(
                     iconRes = R.drawable.ic_player_hd,
@@ -3901,14 +3940,19 @@ private fun DanmakuPill(
  * 画质入口 + 档位下拉菜单(P11-78 抽取共用):入口样式由 [trigger] 提供——
  * 横屏为文字按钮(显示当前实际档位,显示=实际播放),竖屏为 HD 图标按钮。
  * 播放器页面未包 MaterialTheme,菜单显式深色 containerColor;选中项粉色高亮。
+ * YouTube 置顶一行「自动（当前档）」:自动态(ABR)打勾着色,与油管官方菜单一致。
  */
 @Composable
 private fun PlaybackQualityMenu(
   qualities: List<PlaybackQuality>,
   actualQualityId: Int?,
+  currentQualityDescription: String?,
+  autoQualitySupported: Boolean,
+  autoQualityActive: Boolean,
   expanded: Boolean,
   onDismiss: () -> Unit,
   onSelect: (PlaybackQuality) -> Unit,
+  onSelectAuto: () -> Unit,
   trigger: @Composable () -> Unit,
 ) {
   Box {
@@ -3918,8 +3962,25 @@ private fun PlaybackQualityMenu(
       onDismissRequest = onDismiss,
       containerColor = Color(0xFF1A1A20),
     ) {
+      if (autoQualitySupported) {
+        val autoLabel = if (currentQualityDescription.isNullOrBlank()) {
+          stringResource(R.string.player_quality_auto)
+        } else {
+          stringResource(R.string.player_quality_auto_with, currentQualityDescription)
+        }
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = autoLabel,
+              color = if (autoQualityActive) Color(0xFFFB7299) else Color.White,
+            )
+          },
+          onClick = onSelectAuto,
+        )
+      }
       qualities.forEach { q ->
-        val selected = q.id == actualQualityId
+        // 自动态下固定档不标当前(当前档由「自动」行承载),与油管官方菜单一致。
+        val selected = !autoQualityActive && q.id == actualQualityId
         DropdownMenuItem(
           text = {
             Text(

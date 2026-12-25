@@ -521,6 +521,8 @@
     <string name="player_value_on">Ligado</string>
     <string name="player_value_off">Desligado</string>
     <string name="player_value_current">Atual</string>
+    <string name="player_quality_auto">Automática</string>
+    <string name="player_quality_auto_with">Automática (%1$s)</string>
     <string name="player_area_full">Ecrã inteiro</string>
     <string name="player_area_three_quarters">3/4 ecrã</string>
     <string name="player_area_half">Meio ecrã</string>

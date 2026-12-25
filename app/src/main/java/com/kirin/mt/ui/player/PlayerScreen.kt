@@ -772,6 +772,13 @@ fun PlayerScreen(
     SubtitleTracks.applySelection(player, info.subtitleTracks, trackId)
   }
 
+  /**
+   * 画质是否处于「自动」态:仅 YouTube 有自动档——`preferredQualityId` 不锁档时由 SABR ABR
+   * 在默认画质上限内自适应。其它源的 null 只是回落默认画质设置/线路索引,不算自动。
+   */
+  fun autoQualityActive(): Boolean =
+    hasAutoQualityChoice(activeRequest) && activeRequest.preferredQualityId == null
+
   fun openPanel(panel: PlayerPanel) {
     if (panel != PlayerPanel.UpVideos) {
       showUnfollowConfirm = false
@@ -781,9 +788,17 @@ fun PlayerScreen(
     // P11-124:面板夺焦 —— 动作行让焦,避免面板打开时动作行还挂着白描边。
     actionFocused = false
     focusedPanelIndex = when (panel) {
-      PlayerPanel.Quality -> actualQuality?.let { quality ->
-        (playerState as? PlayerScreenState.Ready)?.info?.qualities?.indexOfFirst { it.id == quality.id }
-      }?.takeIf { it >= 0 } ?: 0
+      PlayerPanel.Quality -> {
+        // YouTube 自动态初焦落到「自动」行(当前项);固定档行号 = 下标 + 自动行偏移。
+        val rowOffset = qualityRowOffset(activeRequest)
+        if (autoQualityActive()) {
+          AutoQualityRowIndex
+        } else {
+          actualQuality?.let { quality ->
+            (playerState as? PlayerScreenState.Ready)?.info?.qualities?.indexOfFirst { it.id == quality.id }
+          }?.takeIf { it >= 0 }?.plus(rowOffset) ?: rowOffset
+        }
+      }
       PlayerPanel.Audio -> (playerState as? PlayerScreenState.Ready)?.info?.availableAudioTracks
         // P11-119:初焦落到当前音轨(已选 → preferredAudioTrackId;未选 → 服务器声明默认轨)。
         ?.indexOfFirst { t ->
@@ -1364,7 +1379,8 @@ fun PlayerScreen(
       // P11-119:多音轨视频在 Main 末尾追加「音轨」项;P11-120:有字幕的视频再追加「字幕」项
       // (顺序恒为 清晰度/弹幕/倍速 → 音轨 → 字幕,故各自 index 由前面几项是否存在决定)。
       PlayerPanel.Main -> 3 + (if (hasAudioTrackChoice(info)) 1 else 0) + (if (hasSubtitleChoice(info)) 1 else 0)
-      PlayerPanel.Quality -> info?.qualities?.size?.coerceAtLeast(1) ?: 1
+      // YouTube 画质面板多一行「自动」(置顶),行号见 qualityRowOffset/AutoQualityRowIndex。
+      PlayerPanel.Quality -> if (info == null) 1 else info.qualities.size.coerceAtLeast(1) + qualityRowOffset(activeRequest)
       PlayerPanel.Audio -> info?.availableAudioTracks?.size?.coerceAtLeast(1) ?: 1
       // P11-120:字幕面板 = 「关闭」+ 每条字幕轨。
       PlayerPanel.Subtitle -> subtitlePanelItemCount(info)
@@ -1427,7 +1443,30 @@ fun PlayerScreen(
       }
       PlayerPanel.Quality -> {
         // alpha.9X(恢复清晰度选择):选中 Quality 面板某档 → 更新 selectedQuality + 用 preferredQualityId 重跑 resolve。
-        val quality = info.qualities.getOrNull(focusedPanelIndex) ?: return
+        // YouTube 面板置顶一行「自动」:选中 = 清掉 preferredQualityId,交回 SABR ABR 自适应。
+        val rowOffset = qualityRowOffset(activeRequest)
+        if (hasAutoQualityChoice(activeRequest) && focusedPanelIndex == AutoQualityRowIndex) {
+          // 点「自动」:已在自动态则不重载,只收面板(与移动端「点当前档只关菜单」一致)。
+          if (autoQualityActive()) {
+            openPanel(PlayerPanel.None)
+            return
+          }
+          selectedQuality = null
+          actualQuality = null
+          activeRequest = activeRequest.copy(
+            startPositionMs = player.currentPosition.takeIf { it > 0L } ?: playbackPositionState.longValue,
+            preferredQualityId = null,
+          )
+          return
+        }
+        val quality = info.qualities.getOrNull(focusedPanelIndex - rowOffset) ?: return
+        // 点当前正在播的档不重载(用户要求):重跑 resolve 会重建会话、整段重缓冲,
+        // 同档再点一次只收面板、播放不动。自动态点固定档属于「切换到固定档」,照常生效。
+        val playingQuality = actualQuality ?: selectedQuality
+        if (!autoQualityActive() && playingQuality?.id == quality.id) {
+          openPanel(PlayerPanel.None)
+          return
+        }
         selectedQuality = quality
         actualQuality = quality
         activeRequest = activeRequest.copy(
@@ -2142,7 +2181,13 @@ fun PlayerScreen(
         PlayerScreenState.Failed(context.getString(R.string.player_error_empty_tracks))
       } else {
         coroutineScope.launch { lastPlayedStore.save(info.bvid, info.cid) }
-        selectedQuality = info.selectedQuality
+        // 自动态(YouTube 未锁档)不把解析出的起始档写回 selectedQuality,否则连播/切集会把
+        // 「自动」固化成那一档(selectedQuality?.id 一路带进下一个请求)。
+        selectedQuality = if (hasAutoQualityChoice(resolvedRequest) && resolvedRequest.preferredQualityId == null) {
+          null
+        } else {
+          info.selectedQuality
+        }
         actualQuality = info.selectedQuality
         currentCodecText = info.videoTracks.firstOrNull()?.codecLabel().orEmpty()
         launchStep = "cdn"

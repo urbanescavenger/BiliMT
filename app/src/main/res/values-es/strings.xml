@@ -521,6 +521,8 @@
     <string name="player_value_on">Activo</string>
     <string name="player_value_off">Apagado</string>
     <string name="player_value_current">Actual</string>
+    <string name="player_quality_auto">Automática</string>
+    <string name="player_quality_auto_with">Automática (%1$s)</string>
     <string name="player_area_full">Pantalla completa</string>
     <string name="player_area_three_quarters">3/4 de pantalla</string>
     <string name="player_area_half">Media pantalla</string>

@@ -550,6 +550,10 @@
     <string name="player_meta_view_count">%1$s&#x6B21;&#x89C2;&#x770B;</string>
     <!-- P11-124:B站 控制行「画质」槽的屏上文案——只显示 HD,真实档位由 contentDescription 承载。 -->
     <string name="player_quality_badge">HD</string>
+    <!-- YouTube 画质面板「自动」行:自动 = preferredQualityId 不锁档,SABR ABR 自适应;
+         带当前档的写法对齐油管官方「自动 (1080p)」。 -->
+    <string name="player_quality_auto">自动</string>
+    <string name="player_quality_auto_with">自动（%1$s）</string>
     <!-- P11-124:B站 官方版式元信息行(单项一段,用 player_meta_separator 串联)。计数段后缀对齐官方
          「1.3万播放 / 13弹幕 / 544点赞」:播放量与弹幕数走缩写(调用处传 formatCompactCountText 结果),
          点赞/收藏/投币直接传原数字(官方三连不缩写、不带「万」),值为 0 时整段由调用处跳过。 -->

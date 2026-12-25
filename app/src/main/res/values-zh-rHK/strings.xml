@@ -408,6 +408,8 @@
     <string name="player_subtitle_off">關閉</string>
     <string name="player_subtitle_auto">%1$s（自動產生）</string>
     <string name="player_value_current">目前</string>
+    <string name="player_quality_auto">自動</string>
+    <string name="player_quality_auto_with">自動（%1$s）</string>
     <string name="player_area_full">滿屏</string>
     <string name="player_area_three_quarters">3/4 屏</string>
     <string name="player_area_half">半屏</string>

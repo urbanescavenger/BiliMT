@@ -269,6 +269,30 @@ internal fun mainSubtitleRowIndex(info: PlaybackInfo?): Int =
 /** 字幕面板项数 = 「关闭」+ 每条字幕轨。 */
 internal fun subtitlePanelItemCount(info: PlaybackInfo?): Int = 1 + (info?.subtitleTracks?.size ?: 0)
 
+/**
+ * 画质面板「自动」行:仅 YouTube 显示。
+ *
+ * YouTube 的自动语义 = `preferredQualityId` 不锁档,SABR ABR 在「默认画质」上限内自适应;
+ * B站/影视库/IPTV 的 `preferredQualityId` 另有语义(默认画质设置/线路索引),面板不能出现该行。
+ */
+internal fun hasAutoQualityChoice(request: PlaybackRequest): Boolean = request.isYoutube
+
+/** 画质面板「自动」行行号(置顶固定 0);固定档行号 = qualities 下标 + [qualityRowOffset]。 */
+internal const val AutoQualityRowIndex = 0
+
+/** 画质面板固定档的行偏移:有「自动」行时 +1,否则 0。 */
+internal fun qualityRowOffset(request: PlaybackRequest): Int = if (hasAutoQualityChoice(request)) 1 else 0
+
+/** 画质「自动」行标题:未拿到实际档时只显示「自动」,否则显示「自动（当前档）」。 */
+@Composable
+internal fun autoQualityRowTitle(currentQuality: PlaybackQuality?): String {
+  return if (currentQuality != null) {
+    stringResource(R.string.player_quality_auto_with, convertChineseText(currentQuality.description))
+  } else {
+    stringResource(R.string.player_quality_auto)
+  }
+}
+
 @Composable
 internal fun BoxScope.PlayerOverlay(
   request: PlaybackRequest,
@@ -438,6 +462,7 @@ internal fun BoxScope.PlayerOverlay(
       PlayerPanel.Danmaku,
       PlayerPanel.Speed -> PlayerSettingsPanel(
         activePanel = activePanel,
+        request = request,
         focusedIndex = focusedPanelIndex,
         info = info,
         actualQuality = actualQuality,
@@ -2152,6 +2177,7 @@ private fun VideoPanelMetric(
 @Composable
 private fun PlayerSettingsPanel(
   activePanel: PlayerPanel,
+  request: PlaybackRequest,
   focusedIndex: Int,
   info: PlaybackInfo,
   actualQuality: PlaybackQuality?,
@@ -2165,7 +2191,7 @@ private fun PlayerSettingsPanel(
   val shape = RoundedCornerShape(topStart = BiliRadius.Panel, bottomStart = BiliRadius.Panel)
   val listState = rememberLazyListState()
   val performancePolicy = LocalBiliPerformancePolicy.current
-  val rowCount = activePanel.settingsRowCount(info)
+  val rowCount = activePanel.settingsRowCount(info, hasAutoQualityChoice(request))
   LaunchedEffect(activePanel, focusedIndex, rowCount) {
     if (rowCount > 0) {
       val target = focusedIndex.coerceIn(0, rowCount - 1)
@@ -2224,11 +2250,17 @@ private fun PlayerSettingsPanel(
       when (activePanel) {
         PlayerPanel.Main -> {
           // alpha.9X(恢复清晰度选择):Main 面板 index 0 加回「清晰度」项 → Quality 面板选档。
+          // YouTube 自动档(preferredQualityId=null)显示「自动（当前档）」,与官方版式一致。
+          val autoQualityRow = hasAutoQualityChoice(request) && request.preferredQualityId == null
           item(key = "quality") {
             SettingsRow(
               iconRes = R.drawable.ic_player_hd,
               title = stringResource(R.string.player_settings_quality),
-              value = (actualQuality ?: info.selectedQuality).description.withCodecLabel(currentCodecText),
+              value = if (autoQualityRow) {
+                autoQualityRowTitle(actualQuality ?: info.selectedQuality)
+              } else {
+                (actualQuality ?: info.selectedQuality).description.withCodecLabel(currentCodecText)
+              },
               focused = focusedIndex == 0,
               trailingChevron = true,
             )
@@ -2284,13 +2316,30 @@ private fun PlayerSettingsPanel(
           // 高亮/「当前」标实际播放档(actualQuality):Auto 自适应时随 onVideoSizeChanged 更新,
           // 与请求档(info.selectedQuality)分离——修「显示2160实际低」。actualQuality 为空(未首帧)回落请求档。
           val currentQuality = actualQuality ?: info.selectedQuality
+          // YouTube 自动态:preferredQualityId 未锁档 ⇒ 打勾/着色落在「自动」行(标题带当前档),
+          // 固定档一律不再标「当前」,与油管官方菜单一致。
+          val autoQualityActive = hasAutoQualityChoice(request) && request.preferredQualityId == null
+          val rowOffset = qualityRowOffset(request)
+          if (hasAutoQualityChoice(request)) {
+            item(key = "quality-auto") {
+              SettingsRow(
+                iconRes = R.drawable.ic_player_hd,
+                // 当前档已拿到 → 「自动（1080p）」;未首帧 → 只显示「自动」。
+                title = autoQualityRowTitle(currentQuality),
+                value = if (autoQualityActive) stringResource(R.string.player_value_current) else "",
+                focused = focusedIndex == AutoQualityRowIndex,
+                trailingCheck = autoQualityActive,
+              )
+            }
+          }
           itemsIndexed(qualities, key = { _, quality -> quality.id }) { index, quality ->
+            val selected = !autoQualityActive && quality.id == currentQuality.id
             SettingsRow(
               iconRes = R.drawable.ic_player_hd,
               title = convertChineseText(quality.description),
-              value = if (quality.id == currentQuality.id) stringResource(R.string.player_value_current) else "",
-              focused = focusedIndex == index,
-              trailingCheck = quality.id == currentQuality.id,
+              value = if (selected) stringResource(R.string.player_value_current) else "",
+              focused = focusedIndex == index + rowOffset,
+              trailingCheck = selected,
             )
           }
         }
@@ -2366,10 +2415,10 @@ private fun PlayerSettingsPanel(
   }
 }
 
-private fun PlayerPanel.settingsRowCount(info: PlaybackInfo): Int {
+private fun PlayerPanel.settingsRowCount(info: PlaybackInfo, hasAutoQuality: Boolean): Int {
   return when (this) {
     PlayerPanel.Main -> 3 + (if (hasAudioTrackChoice(info)) 1 else 0) + (if (hasSubtitleChoice(info)) 1 else 0)
-    PlayerPanel.Quality -> info.qualities.size.coerceAtLeast(1)
+    PlayerPanel.Quality -> info.qualities.size.coerceAtLeast(1) + (if (hasAutoQuality) 1 else 0)
     PlayerPanel.Audio -> info.availableAudioTracks.size.coerceAtLeast(1)
     PlayerPanel.Subtitle -> subtitlePanelItemCount(info)
     PlayerPanel.Danmaku -> DanmakuSettingsRowCount
