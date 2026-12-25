@@ -5,60 +5,12 @@
   "sites": [
     {
       "key": "360資源資源",
-      "name": "資源資源（直连）",
+      "name": "🔥360資源資源",
       "type": 1,
       "api": "https://360zy.com/api.php/provide/vod/at/json",
       "searchable": 1,
       "quickSearch": 1,
-      "filterable": 0,
-      "timeout": 15,
-      "hide": 1,
-      "categories": [
-        "伦理片",
-        "动作片",
-        "喜剧片",
-        "爱情片",
-        "科幻片",
-        "恐怖片",
-        "剧情片",
-        "战争片",
-        "国产剧",
-        "香港剧",
-        "韩国剧",
-        "欧美剧",
-        "NBA",
-        "惊悚片",
-        "家庭篇",
-        "古装片",
-        "历史片",
-        "悬疑片",
-        "犯罪片",
-        "灾难片",
-        "纪录片",
-        "短片",
-        "动画片",
-        "台湾剧",
-        "日本剧",
-        "海外剧",
-        "泰国剧",
-        "大陆综艺",
-        "港台综艺",
-        "日韩综艺",
-        "欧美综艺",
-        "国产动漫",
-        "欧美动漫",
-        "日韩动漫",
-        "足球",
-        "未分类",
-        "西部片",
-        "爽文短剧",
-        "现代都市",
-        "脑洞悬疑",
-        "年代穿越",
-        "古装仙侠",
-        "女频恋爱",
-        "成长逆袭"
-      ],
+      "filterable": 1,
       "group": "综合-采集站"
     },
     {
@@ -1887,6 +1839,14 @@
       "url": "http://zxy-th1.jsszks.dpdns.org:8090/?url="
     },
     {
+      "name": "2",
+      "type": 1,
+      "url": "https://json2.hgyx.vip/home/api?type=ys&uid=2941923&key=efghjlsxABEFHIKMOZ&url=",
+      "header": {
+        "User-Agent": "Dart/2.14 (dart:io)"
+      }
+    },
+    {
       "name": "💕分享者AI1",
       "type": 1,
       "url": "https://zy.qiaoji8.com/neibu.php?url=",
@@ -2105,6 +2065,61 @@
       "url": "https://p8.a8ys.xyz/player/lgec.php?code=a8ys&from=a8all&key=TYYXG98&pid=239412&psid=7&pnid=1&url="
     },
     {
+      "name": "360資源資源",
+      "type": 0,
+      "url": "https://www.360jiexi.com/player/?url="
+    },
+    {
+      "name": "暴風資源",
+      "type": 0,
+      "url": "https://bfzyplayer.com/player/?url="
+    },
+    {
+      "name": "豪華資源",
+      "type": 0,
+      "url": "https://hhjiexi.com/play/?url="
+    },
+    {
+      "name": "量子資源",
+      "type": 0,
+      "url": "https://lziplayer.com/?url="
+    },
+    {
+      "name": "櫻花資源",
+      "type": 0,
+      "url": "https://jx.yhzybf.com/player/jx.php?url="
+    },
+    {
+      "name": "ikun資源",
+      "type": 0,
+      "url": "https://www.ikdmjx.com/?url="
+    },
+    {
+      "name": "A05",
+      "type": 0,
+      "url": "http://www.wpsseo.cn/line.php?n=7&url="
+    },
+    {
+      "name": "奧斯卡資源",
+      "type": 0,
+      "url": "https://aosikazyplayurl.com/?url="
+    },
+    {
+      "name": "LTRX",
+      "type": 1,
+      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
+      "ext": {
+        "flag": [
+          "rx"
+        ]
+      }
+    },
+    {
+      "name": "⑦秒播",
+      "type": 1,
+      "url": "https://app.okmedcos.com/4k/?url="
+    },
+    {
       "name": "王牌",
       "type": 1,
       "url": "https://za.kuanjv.com/?url=",
@@ -2128,30 +2143,6 @@
           "哔哩",
           "xigua",
           "西瓜"
-        ]
-      }
-    },
-    {
-      "name": "LTRX",
-      "type": 1,
-      "url": "https://svip.spchat.top/api/?type=ys&key=bKemW41JnxmQb4l67h&url=",
-      "ext": {
-        "flag": [
-          "rx"
-        ]
-      }
-    },
-    {
-      "name": "CL4K02",
-      "type": 0,
-      "url": "https://app.okmedcos.com/4k/?url=",
-      "ext": {
-        "flag": [
-          "CL4K",
-          "qq",
-          "腾讯",
-          "pptv",
-          "PPTV"
         ]
       }
     },
@@ -2341,32 +2332,6 @@
       }
     },
     {
-      "name": "暴风",
-      "type": 0,
-      "url": "https://bfzyplayer.com/player/?url=",
-      "ext": {
-        "flag": [
-          "qq",
-          "腾讯",
-          "qiyi",
-          "爱奇艺",
-          "奇艺",
-          "youku",
-          "优酷",
-          "mgtv",
-          "芒果",
-          "letv",
-          "乐视",
-          "pptv",
-          "PPTV",
-          "sohu",
-          "bilibili",
-          "哔哩哔哩",
-          "哔哩"
-        ]
-      }
-    },
-    {
       "name": "解析23",
       "type": 0,
       "url": "https://www.pangujiexi.cc/jiexi.php?url="
@@ -2423,6 +2388,40 @@
         ],
         "header": {
           "User-Agent": "okhttp/4.9.1"
+        }
+      }
+    },
+    {
+      "name": "FosiPlayer",
+      "type": 0,
+      "url": "https://play.fositv.com/?url="
+    },
+    {
+      "name": "LX",
+      "type": 0,
+      "url": "https://jx.lxyy.club/index.php?url=",
+      "ext": {
+        "flag": [
+          "qq",
+          "腾讯",
+          "qiyi",
+          "爱奇艺",
+          "奇艺",
+          "youku",
+          "优酷",
+          "mgtv",
+          "芒果",
+          "sohu",
+          "搜狐",
+          "letv",
+          "乐视",
+          "bilibili",
+          "哔哩哔哩",
+          "1905",
+          "xigua"
+        ],
+        "header": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36"
         }
       }
     },
