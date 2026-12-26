@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-25T23:29:42+00:00",
+  "updated": "2026-12-26T22:55:04+00:00",
   "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
   "probe_state": "present",
   "upstreams": [
@@ -8,8 +8,8 @@
       "url": "https://raw.githubusercontent.com/TVboxorg/TVbox/main/dist/official.json",
       "kind": "config",
       "ok": true,
-      "bytes": 70658,
-      "sha256": "df4a66fb9708",
+      "bytes": 74707,
+      "sha256": "038ebe632043",
       "items": 160,
       "added": 160
     },
@@ -18,10 +18,10 @@
       "url": "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json",
       "kind": "config",
       "ok": true,
-      "bytes": 641612,
-      "sha256": "1e7c7cf1a77c",
-      "items": 1585,
-      "added": 1556,
+      "bytes": 638286,
+      "sha256": "8836526340da",
+      "items": 1587,
+      "added": 1558,
       "adult_removed": 24
     },
     {
@@ -29,14 +29,14 @@
       "url": "https://cdn.jsdelivr.net/gh/fswws/tvbox-source@main/tvbox.json",
       "kind": "config",
       "ok": true,
-      "bytes": 10911,
-      "sha256": "f16353b04306",
-      "items": 26,
-      "added": 26
+      "bytes": 10350,
+      "sha256": "fba6dfba3f41",
+      "items": 25,
+      "added": 25
     }
   ],
   "totals": {
-    "sites": 1742,
+    "sites": 1743,
     "parses": 189,
     "blacklisted_removed": 2,
     "adult_removed": 24,
