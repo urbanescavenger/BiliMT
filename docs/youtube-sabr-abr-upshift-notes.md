@@ -7164,3 +7164,67 @@ neededMs = clamp(往返×1.5 + 3s, READ_AHEAD_MIN_FLOOR_MS=25s, READ_AHEAD_MAX_B
   要让该设置真正生效需另议(4K 50s≈150MB 与 §86.2 的「25s 以上无收益」冲突)。
 - 验收看 `YtSabrReadAhead: read-ahead threshold = 25~30s (..., P11-387)` 与
   `bw gap counted ... coast=` 是否消失/大幅缩短;以及 `forced downgrade trigger` 频次。
+
+## §87 P11-388(2026-12-26):坏会话靠「连续零字节」判死 —— 移动端把 P11-301 的通道接上
+
+### §87.1 现场(r2470,`logs_live_20261226_215126.log`,21:45~21:51,视频 `p7TsTRaG-Ss`)
+
+用户口径:「自动 1080,手切 1440 重载」。日志拆开是两件事:
+
+```
+21:50:13.325  点清晰度: 点=308 '1440p' 现播档=299        ← 手动选档
+21:50:13.325  loadRequest quality=308 startPos=258600     ← 整场重建(设计:单轨锁档)
+21:50:19.311  SabrSession ... selected=itag308(1440p) videoTracks=1(all=25)
+21:50:32.567  playerState=3(READY) pos=254746 fmt=308      ← 段边界锚 254.7s(比点击位早 3.9s)
+---- 播放 40 秒后 ----
+21:50:59  itag=140 seg=30  zero-reply 0B → evict sid=C1jY...
+21:51:07  itag=140 seg=30  zero-reply 0B → evict sid=C1jY...   ← 同一段原地重试
+21:51:14  itag=308 seg=55  zero-reply 0B → evict sid=C1jY...
+21:51:16  stall detected, auto-retry #1 @pos=289506 → 整场重载
+```
+
+- **手切重载本身符合设计**(手动选档=单轨精确锁档,必须重建 MediaSource),续播点=点击时的播放头;
+- **真正的问题**是同一个 sid 连续 3 笔零字节(8s 读超时、0 媒体字节,期间视频 seg=54 还正常到了
+  11MB ⇒ 不是断网,是该段被拒供),`evict` 之后仍是同一 sid 原地重试,没有任何升级,
+  一直撞到缓冲漏光、看门狗整场重载。
+
+### §87.2 两个结构性缺口
+
+1. **`isSessionDegraded` 移动端从未接线**:P11-301 的会话判死通道只有 TV `PlayerScreen` 在轮询,
+   `MobilePlayerScreen` 里一处都没有 —— 手机上坏会话永远等不到重建,只能等 8s stall 看门狗。
+2. **判据门槛太严**:原判据要求「缓冲见底 ≤1s + 零交付超时 ≥2」,而这次三笔零字节时缓冲还有 15s,
+   走不到那条分支。`zeroReplyCount` 只计数、`getZeroReplyCount()` 没有调用方(死代码)。
+
+### §87.3 校核(389 份日志 / 433 次连续零字节串)
+
+串 = 同一会话内相邻零字节间隔 ≤20s。看「串结束后 30s 内同会话是否拿到真实媒体」:
+
+| 串长 | 次数 | 同会话原地恢复 | 重载/卡顿 | 日志内无结果 |
+|---|---|---|---|---|
+| 1 | 251 | 149 (59%) | 32 | 70 |
+| 2 | 60 | 25 (42%) | 15 | 20 |
+| 3 | 13 | 6 (46%) | 2 | 5 |
+| ≥4 | 109 | **4 (4%)** | 5 | 100 |
+
+另有 11-13 / 12-13 多份日志里**同一会话连撞 56~94 次、跨 8~15 分钟**(如
+`XqoP9yIz5gPDDYy3IuLVPQ` 72 次 / 700s、`rg_o08TDOYuS-pCJvylpyA` 94 次 / 895s),全程没有升级。
+反向证据:**零字节后换了新 sid 的 207 次里,175 次(85%)在 20s 内拿到真实媒体**。
+
+### §87.4 改动
+
+- `SabrMediaFetcher`:新增 `consecutiveZeroReplies`(拿到媒体即清零),`isSessionDegraded` 里加
+  **快路径**:连续 ≥ [`SessionHealthMinConsecutiveZeroReplies`=3] 笔零字节 ⇒ 判会话坏(不看缓冲)。
+  取 3 的代价是 13 次里约 6 次本可原地恢复(8s/笔),换来把长达 8~15 分钟的死循环截断在 ~24s;
+  冷却 / link-bad / 重建后校验等护栏不变,不会变成重载风暴。
+- `MobilePlayerScreen`:在进度轮询里补上 `bandwidthMeter.isSessionDegraded(...)` 消费
+  (与 TV 同款动作:markSessionRebuild + autoResumePositionMs + retryKey++)。
+- 顺手修日志:入口那行 `loadRequest ... startPos=` 打的是 `request.startPositionMs`(**请求字段**),
+  不是生效续播点 —— r2470 里它打 258600 而实际续播 289506,复盘时极易误读成「回退 31 秒」。
+  新增一行 `续播点: request=… → effective=… src=autoResume|pendingSeek|savedOrRequest`。
+
+### §87.5 未做 / 待观察
+
+- 手切重载后仍复用同一 sid(`registerByVideoId` 两次都是 `C1jY...`)。是否该在手切时铸新会话,
+  取决于服务端窗口语义,本次不动,留证据:若再出现「手切后同一段被拒供」,优先查这条。
+- 验收:`zero-reply ... [连续 3 笔,P11-388 判坏会话]` + `session degraded criteria(P11-388 ...)` +
+  `session degraded → rebuild(P11-388)` 三行应连成一条链,且不再出现同会话连撞 ≥4 次。

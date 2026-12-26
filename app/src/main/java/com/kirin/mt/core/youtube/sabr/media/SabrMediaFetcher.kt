@@ -99,11 +99,32 @@ internal class SabrMediaFetcher(
    */
   private val zeroReplyCount = java.util.concurrent.atomic.AtomicInteger()
 
+  /**
+   * P11-388:**连续**零字节笔数(中间只要有一笔拿到媒体就清零)。
+   *
+   * 与 [zeroReplyCount] 的区别:那个是会话累计(只用于日志),这个是「这一口气还能不能救」的证据。
+   * 历史校核(389 份日志 / 433 次连续零字节串)按串长看「之后 30s 内同会话是否拿到真实媒体」:
+   *
+   * | 串长 | 次数 | 同会话原地恢复 | 重载/卡顿 | 日志内无结果 |
+   * |---|---|---|---|---|
+   * | 1 | 251 | 149 (59%) | 32 | 70 |
+   * | 2 | 60 | 25 (42%) | 15 | 20 |
+   * | 3 | 13 | 6 (46%) | 2 | 5 |
+   * | ≥4 | 109 | **4 (4%)** | 5 | 100 |
+   *
+   * 即「撞到第 3~4 笔还是零字节」之后原地重试基本无望;而**换新 sid 后 20s 内拿到真实媒体占 85%**
+   * (207 次)。更极端的现场:11-13 / 12-13 多份日志里同一会话连撞 56~94 次、跨 8~15 分钟,
+   * 全程没有升级,最后靠 stall 整场重载。故把「连续 ≥3 笔零字节」接进会话判死([isSessionDegraded])。
+   */
+  @Volatile private var consecutiveZeroReplies = 0
+
   private fun noteZeroReply(itag: Int, gotBytes: Long, why: String) {
     val n = zeroReplyCount.incrementAndGet()
+    val streak = ++consecutiveZeroReplies
     Log.w(
       tag,
-      "zero-reply #$n itag=$itag 实读=${gotBytes}B ($why) —— 本笔没有任何媒体字节(P11-221)",
+      "zero-reply #$n itag=$itag 实读=${gotBytes}B ($why) —— 本笔没有任何媒体字节(P11-221)" +
+        if (streak >= SessionHealthMinConsecutiveZeroReplies) " [连续 $streak 笔,P11-388 判坏会话]" else "",
     )
   }
 
@@ -474,6 +495,8 @@ internal class SabrMediaFetcher(
 
   /** P11-308:连续「缓冲见底」探针次数(缓冲回到 >1s 时清零)。 */
   private var lowBufferProbeStreak = 0
+  /** P11-388:连续零字节判死的取证日志(每段连续串一次;拿到媒体后复位)。 */
+  @Volatile private var consecutiveZeroReplyLogged = false
   private var postRebuildSamples = 0
   private var postRebuildBpsSum = 0L
   @Volatile private var sessionRebuildMarked = false
@@ -1142,6 +1165,21 @@ internal class SabrMediaFetcher(
     if (SabrAbrMemory.isLinkBad()) return false
     if (SabrAbrMemory.sessionRebuildCooldownRemainMs() > 0L) return false
     if (System.currentTimeMillis() - sessionStartWallMs < SessionHealthMinAgeMs) return false
+    // ── P11-388:连续零字节快路径 —— 不看缓冲,只看「服务端还回不回」──────────────────────
+    // 8s 读超时 × 3 笔 = 24s 空转;而真机 21:50:59~21:51:14 的三笔零字节期间缓冲还有 15s,
+    // 走不到下面「缓冲见底 ≤1s」的判据,只能等缓冲漏光 → stall 整场重载。
+    // 校核见 [consecutiveZeroReplies]:连续 ≥3 笔仍原地重试的成功率已降到 ~5%,换新会话 85% 能救。
+    if (consecutiveZeroReplies >= SessionHealthMinConsecutiveZeroReplies) {
+      if (!consecutiveZeroReplyLogged) {
+        consecutiveZeroReplyLogged = true
+        Log.w(
+          tag,
+          "session degraded criteria(P11-388 zero-reply streak): consecutive=$consecutiveZeroReplies " +
+            "buf=${bufferedAheadMs}ms timeouts=$sessionTimeoutCount",
+        )
+      }
+      return true
+    }
     if (bufferedAheadMs > SessionHealthCriticalBufferMs) {
       lowBufferProbeStreak = 0
       return false
@@ -1185,6 +1223,9 @@ internal class SabrMediaFetcher(
       return
     }
     if (bytes <= 0L || elapsedMs <= 0L) return
+    // P11-388:这一笔真的拿到媒体 ⇒ 「连续零字节」重新起算(取证日志也复位)。
+    consecutiveZeroReplies = 0
+    consecutiveZeroReplyLogged = false
     val bps = bytes * 8_000L / elapsedMs
     if (bps <= 0L) return
     synchronized(recentSessionBps) {
@@ -3104,6 +3145,15 @@ internal class SabrMediaFetcher(
     const val SessionHealthMinLowBufferProbes = 1
     /** P11-308:缓冲见底但在途视频段 ETA 在此范围内 ⇒ 先等它落地,不算坏会话。 */
     const val SessionHealthInFlightEtaDeferMs = 5_000L
+    /**
+     * P11-388:「连续零字节」判坏会话的笔数门槛。
+     *
+     * 校核(389 份日志 / 433 次连续串):串长 1 时 59% 能原地恢复、2 时 42%、3 时 46%、
+     * **≥4 时只剩 4%**;而换新 sid 后 20s 内拿到真实媒体占 85%。取 3 = 在「第 3 笔仍是零字节」
+     * 就判,历史代价是 13 次里 6 次本可原地恢复(8s 一笔),换来把 56~94 连撞那种死循环
+     * (8~15 分钟)截断在 ~24s。8s 读超时 × 3 = 24s,仍早于缓冲从 25s 抽干。
+     */
+    const val SessionHealthMinConsecutiveZeroReplies = 3
     /** 会话吞吐环形窗口长度。 */
     const val SessionHealthRecentSamples = 3
     /** 重建后校验窗口(新会话前几笔在此窗口内才算「重建后样本」)。 */

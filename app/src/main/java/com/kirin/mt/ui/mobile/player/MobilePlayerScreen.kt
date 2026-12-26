@@ -1042,13 +1042,28 @@ fun MobilePlayerScreen(
       // alpha.52:SABR 中段 seek 目标优先(重跑 loadRequest),绕过 saved progress 避免回退到更旧位置。
       val pendingSABRSeek = pendingSABRSeekMs
       pendingSABRSeekMs = null
+      var startSource = "savedOrRequest"
+      val autoResume = autoResumePositionMs
       val startPositionMs = when {
-        pendingSABRSeek != null -> pendingSABRSeek
+        pendingSABRSeek != null -> {
+          startSource = "pendingSeek"
+          pendingSABRSeek
+        }
         // error-retry 续播:优先用卡住时的当前位置,而非 saved progress(可能更旧)。
-        autoResumePositionMs >= 0L -> autoResumePositionMs.also { autoResumePositionMs = -1L }
-        else -> resolvedStartPositionMs(info.bvid, info.cid)
-          ?: request.startPositionMs
+        autoResume >= 0L -> {
+          startSource = "autoResume"
+          autoResumePositionMs = -1L
+          autoResume
+        }
+        else -> resolvedStartPositionMs(info.bvid, info.cid) ?: request.startPositionMs
       }
+      // P11-388(日志):上面入口那行打的是 request.startPositionMs(请求字段),不是真正生效的续播点;
+      // 真机 r2470 手切 1440p 后 stall 重载,入口打印 startPos=258600 而实际续播 289506,
+      // 复盘时会被误读成「回退 31 秒」。这里把有效值与来源单列一行。
+      Log.i(
+        MobilePlayerLogTag,
+        "续播点: request=${request.startPositionMs} → effective=$startPositionMs src=$startSource",
+      )
       // alpha.34:SABR 源不可 seek(LENGTH_UNSET)。把续播点 startMs 透传进 sabr:// URL,
       // 让 DataSource 首段按 playerTimeMs=startMs 从续播点发段(协议层续播),并在下方跳过
       // ExoPlayer.seekTo(否则 seek 取消 fetch 重开 DataSource,init 喂两遍给 MatroskaExtractor
@@ -1624,6 +1639,20 @@ fun MobilePlayerScreen(
             )
           }
         }
+      }
+      // ── P11-388:会话判死 → 整场重建(带续播)─────────────────────────────────────────────
+      // TV 端 P11-301 一直在消费这个通道,移动端从未接线:手机遇到「同一会话连续零字节」时
+      // 只能等缓冲漏光 → 8s stall 看门狗整场重载,期间 3×8s 超时全白等(真机 r2470 21:50:59~21:51:16)。
+      // 判据全在 fetcher(冷却 / link-bad / 会话龄 / 缓冲见底 / 连续零字节),这里只执行动作。
+      if (bandwidthMeter.isSessionDegraded(player.totalBufferedDuration)) {
+        Log.w(
+          MobilePlayerLogTag,
+          "session degraded → rebuild(P11-388): pos=${currentPositionMs}ms " +
+            "fwdBuf=${player.totalBufferedDuration}ms; 换会话/节点重来",
+        )
+        bandwidthMeter.markSessionRebuild()
+        autoResumePositionMs = currentPositionMs
+        retryKey += 1L
       }
     }
   }
