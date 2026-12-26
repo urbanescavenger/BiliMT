@@ -818,28 +818,31 @@ class HeightAwareAdaptiveTrackSelection(
     // 的卡顿正是这次取消引发的换档重拉。其余 52 次(含 720p/1080p 的慢链路真饿)判据不变。
     // 边界:只挡 ETA 腿;静默 ≥[FORCED_STARVE_SILENCE_MS] 的硬挂死照旧;**缓冲真要见底**
     // (runway < [FORCED_STARVE_LARGE_MIN_RUNWAY_MS])时也不再等 —— 那一枪是救急不是评估。
+    val etaWouldFire = elapsedMs >= FORCED_STARVE_MIN_ELAPSED_MS &&
+      etaMs >= 0L && etaMs * 1000L > runwayMs * FORCED_STARVE_ETA_PERMILLE
     val inFlightExpected = meter.getInFlightVideoExpectedBytes()
     val inFlightRead = meter.getInFlightVideoReadBytes()
-    val largePayloadStillYoung = inFlightExpected >= FORCED_STARVE_LARGE_PAYLOAD_BYTES &&
+    // 只在「ETA 腿本来会开枪」时才谈按住:elapsed<5s 的评估原判据自己也不会开枪,
+    // 那时打 held 是纯噪音(真机 dev.r2468 21:00~21:12 十条 held 全是 elapsed<2.3s 的空转)。
+    val largePayloadHold = etaWouldFire &&
+      inFlightExpected >= FORCED_STARVE_LARGE_PAYLOAD_BYTES &&
       inFlightRead >= 0L && inFlightRead * 4L < inFlightExpected &&
       elapsedMs < FORCED_STARVE_LARGE_OBSERVE_MS &&
       runwayMs >= FORCED_STARVE_LARGE_MIN_RUNWAY_MS
-    if (largePayloadStillYoung && !largePayloadHoldLogged) {
+    if (largePayloadHold && !largePayloadHoldLogged) {
       largePayloadHoldLogged = true
       Log.i(
         "YtSabrAbr",
         "forced downgrade held (large in-flight payload, P11-385): " +
           "expected=${inFlightExpected / 1024 / 1024}MB read=${inFlightRead / 1024}KB " +
           "(${inFlightRead * 100L / inFlightExpected}%) elapsed=${elapsedMs}ms < " +
-          "${FORCED_STARVE_LARGE_OBSERVE_MS}ms runway=${runwayMs}ms — " +
+          "${FORCED_STARVE_LARGE_OBSERVE_MS}ms runway=${runwayMs}ms eta=${etaMs}ms — " +
           "大段前几秒速率不足以判饿,等进度/观察窗口",
       )
-    } else if (!largePayloadStillYoung) {
+    } else if (!largePayloadHold) {
       largePayloadHoldLogged = false
     }
-    val etaStarves = !largePayloadStillYoung &&
-      elapsedMs >= FORCED_STARVE_MIN_ELAPSED_MS &&
-      etaMs >= 0L && etaMs * 1000L > runwayMs * FORCED_STARVE_ETA_PERMILLE
+    val etaStarves = etaWouldFire && !largePayloadHold
     val silentStarves = silenceMs >= FORCED_STARVE_SILENCE_MS
     if (!etaStarves && !silentStarves) return false
     val currentHeight = getFormat(selected).height
