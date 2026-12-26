@@ -1055,6 +1055,16 @@ fun MobilePlayerScreen(
           autoResumePositionMs = -1L
           autoResume
         }
+        // ── P11-389:请求自带播放头(手动切清晰度/切音轨)= 权威,不许被 saved progress 覆盖 ──────
+        // 真机 r2471 23:19:10:`点清晰度 点=298 '720p'` → `loadRequest startPos=1237306`,
+        // 但生效续播点被取成 saved progress 1230118 ⇒ **倒退 7.2 秒**。TV 端 P11-334 起就是
+        // 「preferredQualityId != null || forceStartPosition ⇒ 用请求里的位置」,移动端一直没接。
+        // forceStartPosition=false 时才由 saved progress 决定续播点(浏览页直接点开就是这条);
+        // true 表示「请求里这个值就是权威」,包括 0 = 从头播(选集切换 `startPositionMs=0L` 就靠它)。
+        request.forceStartPosition -> {
+          startSource = "forceStart"
+          request.startPositionMs
+        }
         else -> resolvedStartPositionMs(info.bvid, info.cid) ?: request.startPositionMs
       }
       // P11-388(日志):上面入口那行打的是 request.startPositionMs(请求字段),不是真正生效的续播点;
@@ -2230,6 +2240,8 @@ fun MobilePlayerScreen(
               loadRequest(activeRequest.copy(
                 startPositionMs = player.currentPosition.takeIf { it > 0L }
                   ?: playbackPositionState.longValue,
+                // P11-389:切档续播点以当前播放头为准,别被 saved progress 拉回去(真机倒退 7.2s)。
+                forceStartPosition = true,
                 preferredQualityId = q.id,
               ))
             }
@@ -2245,6 +2257,7 @@ fun MobilePlayerScreen(
               loadRequest(activeRequest.copy(
                 startPositionMs = player.currentPosition.takeIf { it > 0L }
                   ?: playbackPositionState.longValue,
+                forceStartPosition = true, // P11-389:同上,切回自动不许倒退
                 preferredQualityId = null,
               ))
             }
@@ -2519,6 +2532,7 @@ fun MobilePlayerScreen(
                           loadRequest(activeRequest.copy(
                             startPositionMs = player.currentPosition.takeIf { it > 0L }
                               ?: playbackPositionState.longValue,
+                            forceStartPosition = true, // P11-389:切音轨同上
                             preferredAudioTrackId = track.id,
                           ))
                         }

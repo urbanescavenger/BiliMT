@@ -7228,3 +7228,45 @@ neededMs = clamp(往返×1.5 + 3s, READ_AHEAD_MIN_FLOOR_MS=25s, READ_AHEAD_MAX_B
   取决于服务端窗口语义,本次不动,留证据:若再出现「手切后同一段被拒供」,优先查这条。
 - 验收:`zero-reply ... [连续 3 笔,P11-388 判坏会话]` + `session degraded criteria(P11-388 ...)` +
   `session degraded → rebuild(P11-388)` 三行应连成一条链,且不再出现同会话连撞 ≥4 次。
+
+## §88 P11-389(2026-12-26):手动切清晰度会回退几秒 —— `forceStartPosition` 移动端从未生效
+
+### §88.1 现场(r2471,`logs_live_20261226_233500.log`,23:15~23:35,视频 `JlNNd_h1TDY`)
+
+```
+23:18:59.813  点清晰度: 点=298 '720p' 现播档=134
+23:18:59.814  loadRequest ... quality=298 startPos=1237306      ← 请求带的是当前播放头
+23:19:10.381  续播点: request=1237306 → effective=1230118 src=savedOrRequest   ← 倒退 7.2s
+```
+
+生效续播点被 `resolvedStartPositionMs`(saved progress)覆盖。同一份日志里 23:27:19 那次
+`request=1349000 → effective=1349951`(saved 反而略新)、23:24:19 `request=1230000 → 1230118`,
+都是同一口径:**请求里的播放头永远打不过 saved progress**。
+
+### §88.2 为什么 TV 没这个问题
+
+TV `PlayerScreen` 的续播点判据是
+`preferredQualityId != null || forceStartPosition -> request.startPositionMs`,
+即「显式锁档 / 显式指定位置」优先于 saved progress。移动端 `loadRequest` 的 `when` 里
+只有 `pendingSABRSeek` 与 `autoResume` 两路,`forceStartPosition` 这个字段
+**在移动端只被写、从未被读**(死字段)。
+
+### §88.3 改动
+
+- 移动端续播点判据补一路:`request.forceStartPosition -> request.startPositionMs`(在 saved 之前)。
+  `forceStartPosition=false`(浏览页直接点开)仍走 saved progress。
+- 三处点击补 `forceStartPosition = true`:切清晰度、切回自动、切音轨 —— 它们都带当前播放头,
+  语义就是「以这个位置为准」;选集切换本来就带 `startPositionMs=0L + forceStartPosition=true`
+  (意图=从头播),补上读取后才真正生效。
+- 日志 `续播点: request=… → effective=… src=forceStart|autoResume|pendingSeek|savedOrRequest`
+  可直接核对走了哪一路。
+
+### §88.4 同场其余观察
+
+- P11-387 生效:`read-ahead threshold = 25s (... 地板 25s / 上限 30s)` 全程可见。
+- P11-388 生效两次:23:16:34(`P11-308 buffer-end buf=645ms timeouts=2`)、23:26:29
+  (`buf=758ms timeouts=3`)→ `session degraded → rebuild`,续播点分别是 1127611 /
+  1349961(`src=autoResume`),位置正确。
+- 23:26:30~35 出现 `zero-reply ... SSLHandshakeException / ProtocolException`,标注
+  `[连续 3 笔,P11-388 判坏会话]`、`[连续 4 笔,...]` —— 那段是链路/TLS 真坏,不是会话问题;
+  重建后 23:27:19 才发出新请求(45s),时间花在 resolve(坏网下 `/player` 反复失败)。
