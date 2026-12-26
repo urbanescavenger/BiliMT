@@ -225,6 +225,29 @@ internal class SabrBandwidthMeter(
   /** P11-329:在途视频请求已持续多久(ms);-1 = 无在途/证据不足。 */
   fun getInFlightVideoElapsedMs(): Long = inFlightElapsedProvider?.invoke() ?: -1L
 
+  // ── P11-385(2026-12-26 真机):大段在途的 ETA 观察窗口按进度延长(见 docs §85)───────────────
+  // 2160p 一笔响应的视频载荷 10~46MB,前 5 秒只读到几百 KB 时算出的 ETA 会虚高到 30~210s
+  // ⇒ 误判「来不及落地」⇒ 取消在途 + 降档,而同一笔响应随后以 16~60Mbps 读完。
+  @Volatile
+  private var inFlightExpectedProvider: (() -> Long)? = null
+
+  fun setInFlightExpectedBytesProvider(provider: () -> Long) {
+    inFlightExpectedProvider = provider
+  }
+
+  /** 在途视频请求已宣告的媒体总字节;-1 = 无在途/无视频段头。 */
+  fun getInFlightVideoExpectedBytes(): Long = inFlightExpectedProvider?.invoke() ?: -1L
+
+  @Volatile
+  private var inFlightReadProvider: (() -> Long)? = null
+
+  fun setInFlightReadBytesProvider(provider: () -> Long) {
+    inFlightReadProvider = provider
+  }
+
+  /** 在途视频请求已读字节(与 ETA 同口径);-1 = 无在途。 */
+  fun getInFlightVideoReadBytes(): Long = inFlightReadProvider?.invoke() ?: -1L
+
   @Volatile
   private var supplyGapProvider: (() -> Long)? = null
 

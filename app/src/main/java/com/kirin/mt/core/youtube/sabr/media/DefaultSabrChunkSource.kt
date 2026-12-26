@@ -236,6 +236,13 @@ internal class DefaultSabrChunkSource(
     (bandwidthMeter as? SabrBandwidthMeter)?.setInFlightElapsedProvider {
       fetcher.getInFlightVideoElapsedMs()
     }
+    // P11-385:在途载荷大小与已读字节 —— ABR 判「大段前几秒的速率不可信」用(见 docs §85)。
+    (bandwidthMeter as? SabrBandwidthMeter)?.setInFlightExpectedBytesProvider {
+      fetcher.getInFlightVideoExpectedBytes()
+    }
+    (bandwidthMeter as? SabrBandwidthMeter)?.setInFlightReadBytesProvider {
+      fetcher.getInFlightVideoReadBytes()
+    }
     (bandwidthMeter as? SabrBandwidthMeter)?.setSupplyGapProvider {
       fetcher.getLastSupplyGapWallMs()
     }
@@ -686,8 +693,14 @@ internal class DefaultSabrChunkSource(
       switchDiagUntilMs = System.currentTimeMillis() + SWITCH_DIAG_WINDOW_MS
       // P11-281:切换期间保住旧档(见 SabrMediaFetcher.graceSourceItag),否则降档时旧档刚被清掉,
       // 新档首段没到就整段冻结。
-      fetcher.setGraceSourceItag(
-        representationHolders[preSelectionIndex].representation.formatId.itag,
+      val fromItag = representationHolders[preSelectionIndex].representation.formatId.itag
+      fetcher.setGraceSourceItag(fromItag)
+      // P11-386:换档决定这一刻就让旧档在途响应让位。P11-352 的同一条判据只在「下一笔请求进
+      // fetchAndAwaitHandoff 互斥区」时才跑,而那里常被一笔 prev.join()(等的正是这个旧档 drain)
+      // 占着 —— 真机 20:33:19 换档后旧档 401 响应又读了 18s/12.6MB 才被丢弃。
+      fetcher.preemptStaleVideoDrain(
+        fromItag,
+        representationHolders[selectedIndex].representation.formatId.itag,
       )
     }
     // 注意:selectFormat 必须喂**ABR 选中的档**(而不是下面 grace 临时顶替的旧档)——它同时负责

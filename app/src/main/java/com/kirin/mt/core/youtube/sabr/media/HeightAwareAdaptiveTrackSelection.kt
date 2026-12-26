@@ -684,6 +684,8 @@ class HeightAwareAdaptiveTrackSelection(
   private var lastForcedCancelElapsedMs = 0L
   /** 强制降档触发的一次性日志(与 freezeEpisodeSuppressLogged 同风格)。 */
   private var forcedDowngradeLogged = false
+  /** P11-385:大段在途按住 ETA 腿时的取证日志(每次按住一次,松开复位)。 */
+  private var largePayloadHoldLogged = false
 
   /**
    * 2026-09-20:冻结 episode 闸住第二枪时的取证日志是否已打过(每 episode 一次,防每评估刷屏)。
@@ -806,7 +808,37 @@ class HeightAwareAdaptiveTrackSelection(
     // P11-329:ETA 腿必须有最小观察窗口。请求刚发出 1~2s 时 TCP 还在慢启动,速率只有 1~1.5Mbps,
     // 拿它算 ETA 会得到 29~77s 的假象 ⇒ 1440p/2160p 被误降到 480p、再爬回来(dev.r2326 真机)。
     // 硬挂死(首字节后静默 ≥3s)是独立证据,不受此窗口限制。
-    val etaStarves = elapsedMs >= FORCED_STARVE_MIN_ELAPSED_MS &&
+    // ── P11-385(2026-12-26 真机):大段在途时 ETA 只能证明「还没快起来」,不能证明「供不上」───
+    // 2160p 一笔响应的视频载荷 10~46MB(真机 20:33:19 是 33.6MB)。请求头 5s 只读到 0.75MB
+    // (1.25Mbps,服务端铺量/TCP 爬坡期),ETA 按这个速率外推到 210s ⇒ 命中「来不及落地」
+    // ⇒ 取消在途 + 降 1440p;而同一笔响应 23s 后读完 46MB(≈16Mbps),新档 seg 不在本地还要
+    // 重拉 18s ⇒ 画面卡死。全量校核(389 份日志 / 57 次强降档):本判据只挡 5 次 ——
+    //   12-13 12:25:28、12-13 12:28:02、12-26 10:32:11、12-26 20:27:29、12-26 20:33:19,
+    // 全部 4K 大段;其中 4 次此后 60s 内没有 BUFFERING/stall(降档本可省),第 5 次(20:33:19)
+    // 的卡顿正是这次取消引发的换档重拉。其余 52 次(含 720p/1080p 的慢链路真饿)判据不变。
+    // 边界:只挡 ETA 腿;静默 ≥[FORCED_STARVE_SILENCE_MS] 的硬挂死照旧;**缓冲真要见底**
+    // (runway < [FORCED_STARVE_LARGE_MIN_RUNWAY_MS])时也不再等 —— 那一枪是救急不是评估。
+    val inFlightExpected = meter.getInFlightVideoExpectedBytes()
+    val inFlightRead = meter.getInFlightVideoReadBytes()
+    val largePayloadStillYoung = inFlightExpected >= FORCED_STARVE_LARGE_PAYLOAD_BYTES &&
+      inFlightRead >= 0L && inFlightRead * 4L < inFlightExpected &&
+      elapsedMs < FORCED_STARVE_LARGE_OBSERVE_MS &&
+      runwayMs >= FORCED_STARVE_LARGE_MIN_RUNWAY_MS
+    if (largePayloadStillYoung && !largePayloadHoldLogged) {
+      largePayloadHoldLogged = true
+      Log.i(
+        "YtSabrAbr",
+        "forced downgrade held (large in-flight payload, P11-385): " +
+          "expected=${inFlightExpected / 1024 / 1024}MB read=${inFlightRead / 1024}KB " +
+          "(${inFlightRead * 100L / inFlightExpected}%) elapsed=${elapsedMs}ms < " +
+          "${FORCED_STARVE_LARGE_OBSERVE_MS}ms runway=${runwayMs}ms — " +
+          "大段前几秒速率不足以判饿,等进度/观察窗口",
+      )
+    } else if (!largePayloadStillYoung) {
+      largePayloadHoldLogged = false
+    }
+    val etaStarves = !largePayloadStillYoung &&
+      elapsedMs >= FORCED_STARVE_MIN_ELAPSED_MS &&
       etaMs >= 0L && etaMs * 1000L > runwayMs * FORCED_STARVE_ETA_PERMILLE
     val silentStarves = silenceMs >= FORCED_STARVE_SILENCE_MS
     if (!etaStarves && !silentStarves) return false
@@ -2120,6 +2152,15 @@ class HeightAwareAdaptiveTrackSelection(
     const val FORCED_STARVE_MAX_RUNWAY_MS = 12_000L
     /** 两次强制取消的最小间隔(ms):防同一段反复 cancel → 反复重发。 */
     const val FORCED_CANCEL_MIN_INTERVAL_MS = 4_000L
+    /**
+     * P11-385:在途视频载荷 ≥ 此值 = 「大段」(4K 一段 10~46MB;1440p 段约 4~7MB;1080p 及以下
+     * 都在 3MB 内)。只有大段的前几秒速率才会被服务端铺量/慢启动严重低估。
+     */
+    const val FORCED_STARVE_LARGE_PAYLOAD_BYTES = 6L * 1024 * 1024
+    /** P11-385:大段在途的观察窗口(ms)——窗口内不按 ETA 判饿,到点仍未读出 1/4 才允许判。 */
+    const val FORCED_STARVE_LARGE_OBSERVE_MS = 12_000L
+    /** P11-385:缓冲只剩这么多 runway 时不再等(救急优先于「样本是否可信」)。 */
+    const val FORCED_STARVE_LARGE_MIN_RUNWAY_MS = 3_000L
 
     /**
      * P11-312(A):普通降档后的水位急救宽限(ms)。历史校核(§72.6):35 次 `buffer-critical → 360p`

@@ -733,6 +733,23 @@ internal class SabrMediaFetcher(
   }
 
   /**
+   * P11-385:在途视频请求**本笔响应已宣告的媒体总字节**(所有非 init 视频段的 contentLen 之和)。
+   * -1 = 无在途视频请求 / 尚未出现视频段头。与 [getInFlightVideoReadBytes] 一起给 ABR 算进度,
+   * 用于「大段在途前几秒的速率不可信」的观察窗口延长(见 docs §85)。
+   */
+  fun getInFlightVideoExpectedBytes(): Long {
+    if (!inFlightRequestIsVideo || inFlightStartMs <= 0L) return -1L
+    val expected = inFlightVideoExpectedBytes
+    return if (expected > 0L) expected else -1L
+  }
+
+  /** P11-385:在途视频请求**已读字节**(含服务端顺推的其他格式,与 ETA 同口径)。-1 = 无在途。 */
+  fun getInFlightVideoReadBytes(): Long {
+    if (!inFlightRequestIsVideo || inFlightStartMs <= 0L) return -1L
+    return inFlightReadBytes
+  }
+
+  /**
    * P11-326:最近一次「局部断流」的墙钟(ms);0 = 从未发生。
    * 只记**在途中途**断流(首字节后静默 ≥ [SUPPLY_GAP_SILENCE_MS])与请求失败/超时——
    * 满缓冲主动停拉、服务端 NEXT_REQUEST_POLICY 睡眠都不经过这些路径,不会误记。
@@ -1273,6 +1290,44 @@ internal class SabrMediaFetcher(
         // 真正清理在 getNextSegment 里「选中档 media 响应到达」时做(旧代码的"保到新档 pending")。
       }
     }
+  }
+
+  /**
+   * P11-386(2026-12-26 真机):**换档决定那一刻**就让旧档在途响应让位。
+   *
+   * 背景(真机 `logs_live_20261226_203343`,20:33:19):ABR 强制降档 2160p→1440p 后,旧档 401
+   * seg=209(33.6MB)的响应仍在读,直到 20:33:35 才读完,其中 12.6MB 因为 401 已不在白名单被整段
+   * 丢弃(`discarded media: 12622715B of 46376006B`);新档 400 的同一段还要从头拉,`getNextSegment
+   * cost=18295ms`,画面 20:33:27 起 BUFFERING,日志结束仍未恢复。
+   *
+   * 为什么 P11-352 没兜住:P11-352 的让位判据放在 [fetchAndAwaitHandoff] 的互斥区里,只有「下一笔
+   * 请求进到那里」才跑;而换档后那一刻互斥区常被一笔 `prev.join()` 占着(它等的是同一个旧档 drain),
+   * 新档请求只能排队。全量校核(`Y:\download\bilitv\logs`,14 次 `drain preempt: format switch`):
+   * 12 次 ≤6s,晚了的两笔是 16.9s(243→242)与 23.3s(401→400) —— 都发生在大段/慢链路的旧档 drain 上。
+   *
+   * 判据沿用 P11-352 那一条(不新造口径):在途请求是**媒体段**(segment>0)、**不是音频**、
+   * itag **不是**新选中档 ⇒ 它已经不可能再被播放,取消它只省不亏(已下载的段仍会进 grace 缓存,
+   * [selectFormat] 的 [captureGraceCache] 只抄已落地的段,不受这次取消影响)。
+   * 只 cancel 不 join —— 不能阻塞 loader 线程;下一笔请求的 `prev.join()` 会立刻返回。
+   * 调用点:[DefaultSabrChunkSource.getNextChunk] 检出选中档变化那一刻(ABR 决策发生在
+   * getNextChunk/reevaluateBuffer,此时上一笔 handoff 必已完成,不会打断正在等的 open())。
+   */
+  internal fun preemptStaleVideoDrain(fromItag: Int?, toItag: Int) {
+    val req = drainRequest ?: return
+    val job = drainJob ?: return
+    if (!job.isActive) return
+    if (req.segment <= 0) return
+    if (req.formatItag == audioFormat?.itag) return
+    if (req.formatItag == toItag) return
+    Log.i(
+      tag,
+      "drain preempt on switch decision (P11-386): cancel stale video drain " +
+        "itag=${req.formatItag} → itag=$toItag from=${fromItag ?: -1} " +
+        "expected=${inFlightVideoExpectedBytes / 1024 / 1024}MB " +
+        "age=${SystemClock.elapsedRealtime() - drainStartMs}ms",
+    )
+    activeCall?.cancel()
+    job.cancel()
   }
 
   /** P11-378:下载路径直接绑定目标音/视频 FormatId(不经 Media3 Representation)。 */
