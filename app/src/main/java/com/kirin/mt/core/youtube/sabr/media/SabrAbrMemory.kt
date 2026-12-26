@@ -425,8 +425,35 @@ object SabrAbrMemory {
    * 续拉门槛(us):让 media3 的 loader 在缓冲掉到「够撑住一次 SABR 往返」之前就继续取段,
    * 而不是等它掉到内置的 10s。
    *
-   * 口径 = `max(默认 10s, 最近往返 × 1.5 + 3s)`,封顶 [READ_AHEAD_MAX_BUFFER_MS]——再往上要同时抬高
-   * maxBuffer 设置,且 4K 档会多驻留几十 MB(alpha.11 有 50s×26Mbps≈162MB 撑爆堆的 GC 黑屏前科)。
+   * 口径 = `clamp(最近往返 × 1.5 + 3s, [READ_AHEAD_MIN_FLOOR_MS], [READ_AHEAD_MAX_BUFFER_MS])`。
+   *
+   * ── P11-387(2026-12-26 真机):**这个值同时是「停拉线」,10~13s 的地板就是锯齿的根因** ────────
+   * media3 `DefaultLoadControl.shouldContinueLoading` 用的是 **`MinBufferMs`**(本仓 = 10s),
+   * `MaxBufferMs`(设置项 [PlaybackBufferMax],默认 50s)只在变速时参与 —— 于是「缓冲够了就停、
+   * 掉回 10s 才续拉」是原生行为。本层把续拉门槛按实测往返抬到 10~13s 仍然太低:
+   * 一笔 SABR 响应会顺推 3~5 段(4K 20~58MB、落地 5~23s),loader 在缓冲 30~48s 时就停拉,
+   * 一直空转到缓冲掉回 10~13s 才发下一笔 —— 请求发出时只有 10s 余量,而这一笔本身要 5~23s,
+   * 4K 因此每 40~90s 就贴近一次饥饿线(§85.4)。
+   *
+   * 历史校核(389 份日志 / 22479 次 `fetch rn=`,按**请求时** `bufAheadMs` 分桶,看其后 25s 内
+   * 是否出现 `forced downgrade trigger` / `stall detected` / `buffer-critical downgrade`):
+   *
+   * | 请求时缓冲 | 请求数 | 25s 内出饥饿 | 占比 |
+   * |---|---|---|---|
+   * | 0~5s | 2806 | 668 | 23.8% |
+   * | 5~10s | 2008 | 401 | 20.0% |
+   * | 10~15s | 2177 | 211 | 9.7% |
+   * | 15~20s | 3929 | 239 | 6.1% |
+   * | 20~25s | 1723 | 74 | 4.3% |
+   * | **25~30s** | 4167 | 46 | **1.1%** |
+   * | 30~40s | 3481 | 42 | 1.2% |
+   * | 40s+ | 2188 | 9 | 0.4% |
+   *
+   * 出事的请求 bufAhead 中位数 **7.2s**,没出事的 **23.1s** ⇒ 拐点在 25s,再高收益归零。
+   * 故把地板抬到 25s、上限 30s(慢往返仍能多留一点),停拉线随之抬到同一值。
+   * **内存**:4K 30s × 24.5Mbps ≈ 92MB 样本缓冲,仍在用户可设的 50s(≈150MB)包线内;
+   * TV 侧 ≥1440p 有 20s 档位 cap(`heavyTierBufferedCapUs`)先挡,不受影响。
+   * **60s 服务窗口不受影响**:请求里上报的 bufferedRanges 由 P11-111 截断到请求段,与本地缓冲深度无关。
    * 样本新鲜度 [READ_AHEAD_SAMPLE_TTL_MS]:太久没有 SABR 播放(纯 B 站/本地/离线)时返回 0,
    * 即**完全不改** media3 原生行为。
    */
@@ -436,8 +463,8 @@ object SabrAbrMemory {
     // ── P11-302(2026-10-28 真机):缓冲趋势控制 —— 缓冲在掉就不让 loader 空转 ────────────────
     // 真机 08:58–08:59(`logs_live_20261028_085956.log`):每笔请求 6–10s,笔间还空转
     // 3.4/5.6/6.1s(读前量门槛等缓冲掉到阈值才发下一笔),交付率只有 0.38–0.47× ⇒ 缓冲连续
-    // 下滑被吃穿。策略:**缓冲在延长(趋势 ≥0)⇒ 保持原门槛**,该空转就空转(省带宽/省内存);
-    // **缓冲在掉且还没到目标 ⇒ 门槛抬到上限**,让 LoadControl 持续续拉,由档位 cap(1440p=20s)兜住。
+    // 下滑被吃穿。策略:**缓冲在延长(趋势 ≥0)⇒ 按往返折算**;**缓冲在掉且还没到目标 ⇒ 抬到上限**,
+    // 让 LoadControl 持续续拉,由档位 cap(1440p=20s)兜住。
     val bufferedNowMs = bufferSampleMs
     if (bufferDraining && bufferedNowMs in 1 until READ_AHEAD_MAX_BUFFER_MS) {
       val targetUs = READ_AHEAD_MAX_BUFFER_MS * 1000L
@@ -452,15 +479,14 @@ object SabrAbrMemory {
       return targetUs
     }
     val neededMs = (roundTripMs * 3 / 2 + READ_AHEAD_SAFETY_MS)
-      .coerceAtMost(READ_AHEAD_MAX_BUFFER_MS)
-    if (neededMs <= READ_AHEAD_DEFAULT_MIN_BUFFER_MS) return 0L
+      .coerceIn(READ_AHEAD_MIN_FLOOR_MS, READ_AHEAD_MAX_BUFFER_MS)
     val neededUs = neededMs * 1000L
     if (readAheadLoggedUs != neededUs) {
       readAheadLoggedUs = neededUs
       Log.i(
         "YtSabrReadAhead",
         "read-ahead threshold = ${neededMs / 1000}s (last SABR round trip ${roundTripMs}ms, " +
-          "默认 ${READ_AHEAD_DEFAULT_MIN_BUFFER_MS / 1000}s → 抬高, P11-197)",
+          "地板 ${READ_AHEAD_MIN_FLOOR_MS / 1000}s / 上限 ${READ_AHEAD_MAX_BUFFER_MS / 1000}s, P11-387)",
       )
     }
     return neededUs
@@ -471,13 +497,21 @@ object SabrAbrMemory {
   private const val HEAVY_TIER_MIN_HEIGHT = 1440
   private const val HEAVY_TIER_BUFFERED_CAP_MS = 20_000L
 
-  private const val READ_AHEAD_DEFAULT_MIN_BUFFER_MS = 10_000L
+  /**
+   * P11-387:续拉门槛地板(ms)。历史校核 22479 次请求:请求时缓冲 <10s 的 25s 内饥饿率 20~24%,
+   * 10~15s 9.7%,20~25s 4.3%,**25~30s 骤降到 1.1%**,30s 以上不再改善 ⇒ 25s 是拐点。
+   * 该值同时是 media3 的「停拉线」(shouldContinueLoading 用 MinBufferMs 作边界)。
+   */
+  private const val READ_AHEAD_MIN_FLOOR_MS = 25_000L
 
   /** 往返之外再留的安全量(起播/解析/交接开销)。 */
   private const val READ_AHEAD_SAFETY_MS = 3_000L
 
-  /** 门槛上限:再高就需要同时抬高 maxBuffer 设置(内存代价见函数注释)。 */
-  private const val READ_AHEAD_MAX_BUFFER_MS = 25_000L
+  /**
+   * 门槛上限:慢往返(≥18s)时多留一档余量,再往上就要撞用户可设的 maxBuffer(默认 50s)
+   * 且 4K 样本缓冲按 30s × 24.5Mbps ≈ 92MB 已接近 TV 侧 20s cap 的设计意图。
+   */
+  private const val READ_AHEAD_MAX_BUFFER_MS = 30_000L
 
   /** 样本新鲜度:超过这段时间没有 SABR 活动 ⇒ 门槛回落到 media3 原生。 */
   private const val READ_AHEAD_SAMPLE_TTL_MS = 15 * 60_000L

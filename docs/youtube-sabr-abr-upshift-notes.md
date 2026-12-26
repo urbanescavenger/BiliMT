@@ -7092,3 +7092,75 @@ handoff 必已完成(否则 loader 还阻塞在 `open()`),所以这里不会打�
 
 **仍未解决**:fetcher 滑行到 read-ahead 地板(§85.4)—— 本场依旧可见锯齿
 `21:08:19 缓冲 48.7s → 21:09:03 缓冲 9.9s`(44s 无请求),这是 4K 反复贴近饥饿线的根因之一。
+
+## §86 P11-387(2026-12-26):滑行锯齿的机制 —— 10s 的 `MinBufferMs` 同时是「停拉线」
+
+§85.4 留下的「缓冲 45s→10s 锯齿」终于定位到根:不是 SABR 侧在限流,是 **media3 LoadControl 的续拉边界**。
+
+### §86.1 机制
+
+media3 `DefaultLoadControl.shouldContinueLoading` 的判据是
+`bufferedDurationUs < MinBufferMs`,**`MaxBufferMs` 只在 `playbackSpeed != 1` 时参与**。
+而 `createTvPlaybackLoadControl(maxBufferMs)` 里 `MinBufferMs` 被 alpha.58 的 paced 实验固定成 **10s**
+(`TvPlaybackLoadControl.kt` 的 `MinBufferMs = 10_000`),`maxBufferMs` 是设置项
+[PlaybackBufferMax](默认 50s)⇒ **设置里的 50s 在常速播放时根本不参与停拉判断**。
+
+`SabrReadAheadLoadControl` 原本只想把这道线「按往返抬高」到 `往返×1.5+3s`(实测 10~13s),
+所以整条链路实际是:
+
+```
+一笔 SABR 响应顺推 3~5 段(4K 20~58MB,落地 5~23s)
+  ⇒ 缓冲一次冲到 30~48s
+  ⇒ shouldContinueLoading=false,loader 停拉(空转 20~44s)
+  ⇒ 缓冲掉到 10~13s 才续拉,这时只剩 10s 余量
+  ⇒ 新一笔 4K 响应要 5~23s ⇒ 来不及 ⇒ 强制降档 / stall
+```
+
+日志实证(r2468,21:08:19 → 21:09:03):缓冲 48.7s → 9.9s,其间 44s 无任何请求;
+`bw gap counted: raw=24887ms ... coast=23909ms` 记的就是这段主动空转。
+
+### §86.2 数据(389 份日志 / 22479 次 `fetch rn=`,`scripts` 侧脚本 `tmp/verify_bufahead.py`)
+
+按**请求发出时**的 `bufAheadMs` 分桶,看其后 25s 内是否出现
+`forced downgrade trigger` / `stall detected` / `buffer-critical downgrade`:
+
+| 请求时缓冲 | 请求数 | 25s 内出饥饿 | 占比 |
+|---|---|---|---|
+| 0~5s | 2806 | 668 | 23.8% |
+| 5~10s | 2008 | 401 | 20.0% |
+| 10~15s | 2177 | 211 | 9.7% |
+| 15~20s | 3929 | 239 | 6.1% |
+| 20~25s | 1723 | 74 | 4.3% |
+| **25~30s** | 4167 | 46 | **1.1%** |
+| 30~40s | 3481 | 42 | 1.2% |
+| 40s+ | 2188 | 9 | 0.4% |
+
+出事的请求 `bufAhead` 中位数 **7.2s**(n=1690),没出事的 **23.1s**(n=20789)。
+高档(声明码率 ≥8Mbps)单独看趋势相同:0~5s 25.6% → 25~30s 1.3% → 40s+ 0%。
+
+### §86.3 改动
+
+`SabrAbrMemory.readAheadMinBufferUs`:
+
+```
+neededMs = clamp(往返×1.5 + 3s, READ_AHEAD_MIN_FLOOR_MS=25s, READ_AHEAD_MAX_BUFFER_MS=30s)
+```
+
+- 地板 25s(拐点),上限 25s→30s(慢往返 ≥18s 才用得上);
+- 这个返回值同时是「停拉线」和「续拉线」,所以缓冲会稳定在 25~30s 而不是锯齿到 10s;
+- 缓冲在掉的 P11-302 分支保留(直接取上限 30s);
+- 只对 `activeRequest.isYoutube` 生效(`SabrReadAheadLoadControl` 的 provider 由播放器侧按源判断),
+  B 站/直播/TVBox/离线不受影响。
+
+### §86.4 风险与边界
+
+- **内存**:4K 30s × 24.5Mbps ≈ 92MB 样本缓冲,仍在用户可设 50s(≈150MB)的包线内;TV 侧
+  ≥1440p 仍有 `heavyTierBufferedCapUs`=20s 先挡(上限检查在续拉检查之前),行为不变。
+- **60s 服务窗口**:请求上报的 `bufferedRanges` 由 P11-111 截断到请求段,与本地缓冲深度无关
+  —— 这是当时 60s 撞墙的真因,已闭环。
+- **升档更积极**:ABR 的升档水位地板是 15s,缓冲稳定在 25s 后该闸更容易满足;升档本身仍受
+  est/sus/稳定闸约束,需真机观察是否出现「降档后马上爬回」的抖动加剧。
+- **`PlaybackBufferMax` 设置仍然不是停拉线**:本次只把地板抬到 25s,用户设 50s 依旧只影响变速场景。
+  要让该设置真正生效需另议(4K 50s≈150MB 与 §86.2 的「25s 以上无收益」冲突)。
+- 验收看 `YtSabrReadAhead: read-ahead threshold = 25~30s (..., P11-387)` 与
+  `bw gap counted ... coast=` 是否消失/大幅缩短;以及 `forced downgrade trigger` 频次。
