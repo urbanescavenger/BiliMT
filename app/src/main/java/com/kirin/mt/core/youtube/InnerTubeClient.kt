@@ -98,6 +98,21 @@ class InnerTubeClient(
     // RAK 实测 www.googleapis.com /player 匿名 200 给全阶梯直链)。默认 false 行为不变。
     useGapis: Boolean = false,
   ): JsonObject = withContext(Dispatchers.IO) {
+    // P11-391:GAPIS 兜底成功过 ⇒ feed 类请求直接走 googleapis,不再先吃一次 sorry 302。
+    if (!useGapis && endpoint in GapisFallbackEndpoints && YoutubeBotBlock.shouldPreferGapis()) {
+      return@withContext postJson(
+        endpoint = endpoint,
+        payload = payload,
+        client = client,
+        poToken = poToken,
+        viaWebView = viaWebView,
+        contextOverride = contextOverride,
+        cookieOverride = cookieOverride,
+        visitorOverride = visitorOverride,
+        uaOverride = uaOverride,
+        useGapis = true,
+      )
+    }
     // 先拉真实 visitorData（WEB /player 用合成 visitorData 会被拦，见 ensureRealSessionData）。
     // 仅 /player 走 WebView 时强制浏览器会话引导；feed 的 /browse、/search 等走快路径，
     // 避免冷启动 WebView 引导吃掉 feed 4s 预算（真机 alpha.94 feed 全超时根因）。
@@ -253,6 +268,28 @@ class InnerTubeClient(
       val finalUrl = response.request.url.toString()
       if (YoutubeBotBlock.isSorryResponse(finalUrl, response.code)) {
         YoutubeBotBlock.note(finalUrl, response.code)
+        // P11-391:GAPIS 兜底。sorry 是打在 `www.youtube.com` 这个前端上的;同一份请求改打
+        // `www.googleapis.com/youtubei`(visionOS /player 已在用的 host)在本机实测**返回完全一致的
+        // 内容**(topic 热门 /browse:两边都是 51 个 gridVideoRenderer; /search:两边都正常出结果)。
+        // 只对 feed 类端点兜底 —— /player 有自己的 visionOS 重载链,不乱接管。
+        if (!useGapis && endpoint in GapisFallbackEndpoints) {
+          Log.w(
+            Tag,
+            "sorry on $endpoint → retry via GAPIS (www.googleapis.com) once",
+          )
+          return@withContext postJson(
+            endpoint = endpoint,
+            payload = payload,
+            client = client,
+            poToken = poToken,
+            viaWebView = viaWebView,
+            contextOverride = contextOverride,
+            cookieOverride = cookieOverride,
+            visitorOverride = visitorOverride,
+            uaOverride = uaOverride,
+            useGapis = true,
+          )
+        }
         throw YoutubeApiException(
           statusCode = response.code,
           responseBody = text.take(200),
@@ -269,6 +306,7 @@ class InnerTubeClient(
       // P11-391:这一笔真的通过了 ⇒ 风控标记立刻作废(风控是 IP 级、会随节点/时间解除),
       // 免得「10 分钟 TTL 内失败都报换节点」把普通失败也说成风控。
       YoutubeBotBlock.clear()
+      if (useGapis && endpoint in GapisFallbackEndpoints) YoutubeBotBlock.noteGapisFallbackOk()
       runCatching { json.parseToJsonElement(text).jsonObject }
         .getOrElse { throw YoutubeApiException(response.code, text, "InnerTube $endpoint returned invalid JSON") }
     }
@@ -1098,6 +1136,13 @@ class InnerTubeClient(
 
     /** P11-391:会话数据拉取失败后的冷却(ms)——冷却期内不再重试 sw.js_data,直接走回退身份。 */
     const val SessionFetchFailCooldownMs = 60_000L
+
+    /**
+     * P11-391:sorry 命中后允许改打 GAPIS(`www.googleapis.com/youtubei`)的端点白名单。
+     * 本机实测两边内容一致(topic 热门 /browse 均 51 个 gridVideoRenderer;/search 均正常)。
+     * 只收 feed 类 —— /player 有自己的 visionOS 重载链,不在这里兜。
+     */
+    val GapisFallbackEndpoints = setOf("/browse", "/search")
   }
 }
 

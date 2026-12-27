@@ -62,10 +62,30 @@ object YoutubeBotBlock {
   fun isBlocked(maxAgeMs: Long = TtlMs): Boolean =
     blockedAtMs != 0L && SystemClock.elapsedRealtime() - blockedAtMs <= maxAgeMs
 
+  /**
+   * P11-391:GAPIS 兜底成功过的墙钟 —— 之后一段时间 feed 类请求直接走 GAPIS,
+   * 不再先打一遍 `www.youtube.com` 吃一次 sorry(每次都是一个多余的 302 往返)。
+   */
+  @Volatile private var preferGapisAtMs = 0L
+
+  fun noteGapisFallbackOk() {
+    preferGapisAtMs = SystemClock.elapsedRealtime()
+    Log.i(Tag, "feed via GAPIS ok → 10 分钟内 feed 请求直接走 GAPIS")
+  }
+
+  fun shouldPreferGapis(maxAgeMs: Long = TtlMs): Boolean =
+    preferGapisAtMs != 0L && SystemClock.elapsedRealtime() - preferGapisAtMs <= maxAgeMs
+
   /** 供诊断/测试复位。 */
   fun clear() {
     blockedAtMs = 0L
     lastUrl = ""
+  }
+
+  /** 风控标记与 GAPIS 偏好一起复位(测试/诊断用)。 */
+  fun clearAll() {
+    clear()
+    preferGapisAtMs = 0L
   }
 
   private const val TtlMs = 10 * 60_000L

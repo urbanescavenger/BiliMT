@@ -7379,3 +7379,22 @@ botguard 拿不到会话数据,只能退到合成 visitorData;这一分钟里连
 故在 `ensureRealSessionData` 里加 60s 失败冷却(`sessionFetchFailAtMs`):冷却期内直接用
 浏览器 visitor / 合成 visitorData,成功后清零。与「sorry 检测」互补 —— sorry 是 IP 级确定证据,
 冷却兜的是没有 sorry 响应、只有超时的普通失败。
+
+### §90.5 GAPIS 兜底(本机实测 + 已实施)
+
+`sorry` 打在 `www.youtube.com` 这个前端上,所以试另一台前端:`www.googleapis.com/youtubei`
+(visionOS `/player` 已在用,P11-342)。本机(出口未被打标的网络)实测**两边返回完全一致的内容**:
+
+| 端点 | www.youtube.com | www.googleapis.com/youtubei |
+|---|---|---|
+| `/browse`(topic 热门 游戏) | HTTP 200,403 499B,**51 个 gridVideoRenderer** | HTTP 200,402 446B,**51 个 gridVideoRenderer**,标题一致 |
+| `/search`(query=lofi) | HTTP 200,1 039 935B,28 条 | HTTP 200,483 881B,20 条,无 backgroundPromoRenderer |
+
+即 GAPIS 是**结构等价**的备用前端,不是占位响应。实施:
+
+- `postJson`:命中 sorry 且 `endpoint ∈ {/browse, /search}` 且当前不是 GAPIS ⇒ 自动改打 GAPIS
+  重发一次(只重发一次,不再递归);`/player` 不接管(它有自己的 visionOS 重载链)。
+- 兜底成功后 `YoutubeBotBlock.noteGapisFallbackOk()` ⇒ 之后 10 分钟内 feed 请求**直接**走 GAPIS,
+  不再先吃一次 sorry 302。
+- 仍待真机确认:在**被打标的出口**上 GAPIS 是否同样被 302。若同样被拦,那说明风控是按 IP 整体
+  判定,代码侧到头了,只能换出口。
