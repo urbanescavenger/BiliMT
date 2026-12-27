@@ -60,6 +60,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import com.kirin.mt.R
+import com.kirin.mt.core.youtube.YoutubeBotBlock
 import com.kirin.mt.core.model.HomeSection
 import com.kirin.mt.core.model.UgcBannerItem
 import com.kirin.mt.core.model.VideoSummary
@@ -199,6 +200,9 @@ internal fun RecommendScreen(
     }
   }
 
+  // P11-391:被 Google 风控时的可读提示(只在真的失败/为空时使用,不短路真实请求)。
+  val youtubeBlockedMessage = stringResource(R.string.youtube_blocked_by_google)
+
   LaunchedEffect(videoRepository, uiState.loadRequest) {
     val request = uiState.loadRequest ?: return@LaunchedEffect
     val sectionToLoad = sections.firstOrNull { section -> section.key == request.sectionKey }
@@ -221,7 +225,7 @@ internal fun RecommendScreen(
         // 头像回写由 youtubeHomeFeedPage 内部处理(持有 youtubeChannelStore)。
         val page = videoRepository.youtubeHomeFeedPage()
         if (page.videos.isEmpty()) {
-          RecommendState.Empty
+          if (YoutubeBotBlock.isBlocked()) RecommendState.Failed(youtubeBlockedMessage) else RecommendState.Empty
         } else {
           RecommendState.Success(
             videos = page.videos,
@@ -269,7 +273,9 @@ internal fun RecommendScreen(
       throw error
     } catch (error: Exception) {
       Log.e(LoadLogTag, "load failed id=${request.id} section=${request.sectionKey}: ${error.message}")
-      RecommendState.Failed(error.message.orEmpty())
+      RecommendState.Failed(
+        if (YoutubeBotBlock.isBlocked()) youtubeBlockedMessage else error.message.orEmpty(),
+      )
     }
     Log.d(
       LoadLogTag,

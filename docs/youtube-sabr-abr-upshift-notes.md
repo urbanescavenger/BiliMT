@@ -7318,3 +7318,56 @@ have(seq) = downloadedSegments.containsKey(seq) || bufferedSegments.containsKey(
 
 **预期**:同段重复请求时会把响应读完并入库,不再出现 `cached=[] buffered=[339]` 的 `no seg` 重试;
 代价是这类响应读得更全(多读几十~几百 KB),换来不卡顿。
+
+## §90 P11-391(2026-12-27):识别 Google「sorry」风控页,别再让用户干等
+
+### §90.1 现场(r2473,`logs_live_20261227_225641.log`,22:55:49~22:56:41)
+
+用户口径:「YouTube 热门一直加载不出来」。日志里没有任何 App 侧报错,只有这一段:
+
+```
+22:56:26  http 302 GET www.youtube.com/sw.js_data
+22:56:27  http 302 GET www.google.com/sorry/index          ← Google「异常流量」验证页
+… 同样一组再来 6 次(sw.js_data 共 14 次)…
+22:56:39  http failed www.youtube.com/sw.js_data: InterruptedIOException: timeout
+22:56:39  YtBotGuard: session data fetch failed (sw.js_data + browser) → synthetic visitorData
+```
+
+横向对照(近 8 份日志):
+
+| 日志 | `google.com/sorry` | InnerTube POST |
+|---|---|---|
+| 12-27 22:56 | **7** | **0** |
+| 12-27 10:21 | 0 | 33 |
+| 12-26 23:35 | 0 | 85 |
+| 12-26 18:57 | 0 | 289 |
+
+同一时段 `feeds/videos.xml` 5 次全部 200、WebDAV 正常 ⇒ **代理和网络没坏**,是 Google 对这个
+出口 IP(此前 SABR 日志 `ip=107.148.76.33`)单独风控:sw.js_data / InnerTube 被 302 到验证页,
+botguard 拿不到会话数据,只能退到合成 visitorData;这一分钟里连一个 `/browse` 都没发出去。
+
+### §90.2 登录不改变这件事
+
+用户追问「现在不是有登录信息吗」。事实:①**sorry 是 IP 级判定**,`sw.js_data` 本身是匿名请求
+(只带 `PREF=tz=`),登录与否都会被跳验证页;②登录后 InnerTube 请求带 `Authorization`,成功率确实
+更高 —— 所以**不能**「一检测到风控就直接短路、连试都不试」。改动据此定:只做「识别 + 说明原因 +
+跳过纯浪费的重试」,不拦真实请求。
+
+### §90.3 改动
+
+- 新增 `core/youtube/YoutubeBotBlock`:`isSorryResponse(finalUrl, code)`(最终 URL 含 `/sorry/`,
+  或 429)+ `note()`(首次/过期才打一行 `YtBotBlock: blocked by google sorry page … 换节点`)
+  + `isBlocked()`(10 分钟 TTL)+ `clear()`。
+- `InnerTubeClient`:
+  - `postJson` 的 OkHttp 分支:命中 sorry ⇒ 记账并抛
+    `InnerTube /xxx: blocked by google sorry page (exit ip flagged)`;成功响应 ⇒ `clear()`,
+    避免 TTL 内把普通失败也说成风控;
+  - `fetchRealSessionData`(sw.js_data)与 `/att/get` 挑战响应同样识别;
+  - `ensureRealSessionData`:10 分钟内已判风控就不再重试 sw.js_data(真机那 15 秒全耗在这里),
+    直接走浏览器 visitor / 合成 visitorData。
+- UI:移动端首页与 TV 首页的 YouTube 区块在**真的失败/为空**时,若 `isBlocked()` 就显示
+  `youtube_blocked_by_google`(6 个 locale 均已加):「YouTube 要求验证此网络(出口 IP 被风控),
+  请更换节点或网络后重试」。
+
+**刻意没做**:不在区块加载入口直接返回失败 —— 该区块走频道 RSS(风控期间实测仍 200),
+「先试再说」永远比「直接报错」划算;提示只在结果为空/异常时替换文案。

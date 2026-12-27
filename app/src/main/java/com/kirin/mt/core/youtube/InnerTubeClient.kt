@@ -238,6 +238,17 @@ class InnerTubeClient(
 
     httpClient.newCall(requestBuilder.build()).execute().use { response ->
       val text = response.body?.string().orEmpty()
+      // P11-391:出口 IP 被 Google 风控时,InnerTube 请求会被 302 到 google.com/sorry(或直接 429)。
+      // 记账并抛可读异常,让首页/热门/搜索能提示「换节点」而不是干等或显示空。
+      val finalUrl = response.request.url.toString()
+      if (YoutubeBotBlock.isSorryResponse(finalUrl, response.code)) {
+        YoutubeBotBlock.note(finalUrl, response.code)
+        throw YoutubeApiException(
+          statusCode = response.code,
+          responseBody = text.take(200),
+          message = "InnerTube $endpoint: blocked by google sorry page (exit ip flagged)",
+        )
+      }
       if (!response.isSuccessful) {
         throw YoutubeApiException(
           statusCode = response.code,
@@ -245,6 +256,9 @@ class InnerTubeClient(
           message = "InnerTube $endpoint failed with status ${response.code}",
         )
       }
+      // P11-391:这一笔真的通过了 ⇒ 风控标记立刻作废(风控是 IP 级、会随节点/时间解除),
+      // 免得「10 分钟 TTL 内失败都报换节点」把普通失败也说成风控。
+      YoutubeBotBlock.clear()
       runCatching { json.parseToJsonElement(text).jsonObject }
         .getOrElse { throw YoutubeApiException(response.code, text, "InnerTube $endpoint returned invalid JSON") }
     }
@@ -450,7 +464,18 @@ class InnerTubeClient(
       .header("Cookie", currentSessionCookies())
       .build()
     val text = runCatching {
-      httpClient.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+      httpClient.newCall(request).execute().use { resp ->
+        // P11-391:被 Google 风控时该请求会被 302 到 google.com/sorry —— 明确记账,别只表现为超时/空响应。
+        val finalUrl = resp.request.url.toString()
+        if (YoutubeBotBlock.isSorryResponse(finalUrl, resp.code)) {
+          YoutubeBotBlock.note(finalUrl, resp.code)
+          ""
+        } else if (resp.isSuccessful) {
+          resp.body?.string().orEmpty()
+        } else {
+          ""
+        }
+      }
     }.getOrNull()
     if (text.isNullOrBlank()) {
       Log.w(Tag, "att/get challenge fetch failed/blank")
@@ -833,7 +858,9 @@ class InnerTubeClient(
         }
         it.readVisitorData()
       }
-      val data = runCatching { fetchRealSessionData() }.getOrNull()
+      // P11-391:刚被 Google 风控过 ⇒ 不再每次重试 sw.js_data(真机 22:56 那 15 秒全是这个),
+      // 直接用浏览器 visitor / 合成 visitorData,让上层尽快拿到「被风控」而不是「超时」。
+      val data = if (YoutubeBotBlock.isBlocked()) null else runCatching { fetchRealSessionData() }.getOrNull()
       // alpha.94:sw.js_data 失败时不再丢弃 browserVisitor——用真实浏览器会话的 visitorData 兜底缓存。
       // 否则 realSessionData 恒空 → 每次 InnerTube 请求都重跑慢的 ensureLoaded(WebView 引导,alpha.89
       // isOnYoutube 误杀 m.youtube.com 时烧 2×15s)+ 用合成 visitorData 打 /browse 被限流(feed 4s 预算
@@ -892,7 +919,18 @@ class InnerTubeClient(
       .header("Cookie", "PREF=tz=Asia.Shanghai")
       .build()
     val text = runCatching {
-      httpClient.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
+      httpClient.newCall(request).execute().use { resp ->
+        // P11-391:被 Google 风控时该请求会被 302 到 google.com/sorry —— 明确记账,别只表现为超时/空响应。
+        val finalUrl = resp.request.url.toString()
+        if (YoutubeBotBlock.isSorryResponse(finalUrl, resp.code)) {
+          YoutubeBotBlock.note(finalUrl, resp.code)
+          ""
+        } else if (resp.isSuccessful) {
+          resp.body?.string().orEmpty()
+        } else {
+          ""
+        }
+      }
     }.getOrNull()
     if (text.isNullOrBlank() || !text.startsWith(")]}'")) return@withContext null
     val root = runCatching { json.parseToJsonElement(text.removePrefix(")]}'").trim()).jsonArray }.getOrNull()

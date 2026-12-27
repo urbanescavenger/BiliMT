@@ -452,6 +452,7 @@
     <string name="player_error_empty_tracks">La API de reproducción no devolvió pistas de audio y video disponibles</string>
     <string name="player_error_launch_timeout">Tiempo de inicio agotado (%1$d s); inténtalo de nuevo</string>
     <string name="player_error_youtube_blocked">YouTube bloqueó la reproducción anónima. Inténtalo más tarde o cambia de red.</string>
+    <string name="youtube_blocked_by_google">YouTube pide verificar esta red (IP de salida marcada). Cambia de nodo o red e inténtalo de nuevo.</string>
     <string name="player_control_episodes">Seleccionar episodio</string>
     <string name="player_control_next_episode">Siguiente episodio</string>
     <string name="player_speed_label">Velocidad</string>

@@ -345,6 +345,7 @@
     <string name="player_error_missing_cid">未能取得影片 CID</string>
     <string name="player_error_empty_tracks">播放介面未返回可用音影片軌</string>
     <string name="player_error_youtube_blocked">YouTube 拒絕匿名播放，請稍後重試或切換網絡</string>
+    <string name="youtube_blocked_by_google">YouTube 要求驗證此網絡（出口 IP 被風控），請更換節點或網絡後重試</string>
     <string name="player_control_episodes">選集</string>
     <string name="player_control_play">播放</string>
     <string name="player_control_pause">暫停</string>

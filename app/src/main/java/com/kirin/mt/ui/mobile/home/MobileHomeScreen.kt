@@ -41,6 +41,7 @@ import com.kirin.mt.core.model.HomeSection
 import com.kirin.mt.core.model.VideoSummary
 import com.kirin.mt.core.network.VideoRepository
 import com.kirin.mt.core.network.YoutubeFeedCacheTtlMs
+import com.kirin.mt.core.youtube.YoutubeBotBlock
 import com.kirin.mt.core.youtube.YoutubeChannelStore
 import com.kirin.mt.core.youtube.YoutubeFeedCacheStore
 import com.kirin.mt.ui.mobile.common.PullToRefreshLayout
@@ -119,6 +120,9 @@ fun MobileHomeScreen(
 
   /** 首页 YouTube 区块:加载关注流(单页),超时/未关注给明确提示而非静默空。 */
   suspend fun loadYoutubeTrending(forceRefresh: Boolean): MobileSectionState {
+    // P11-391:不在这里直接短路 —— 该区块走的是频道 RSS(`feeds/videos.xml`,实测风控期间仍 200),
+    // 而风控是 IP 级、与登录无关,「试试看」永远比「直接报错」划算。只在**真的失败/为空**时
+    // 用 [YoutubeBotBlock] 把原因说清楚(见下面的 Failed 映射)。
     if (youtubeChannels.isEmpty()) {
       return MobileSectionState.Failed(context.getString(R.string.mobile_no_youtube_channels))
     }
@@ -143,7 +147,10 @@ fun MobileHomeScreen(
     // 首屏返回每频道续页 token,滚动到底可继续翻更早视频(头像回写由 youtubeHomeFeedPage 内部处理)。
     val page = videoRepository.youtubeHomeFeedPage()
     return when {
-      page.videos.isEmpty() -> MobileSectionState.Failed(context.getString(R.string.player_panel_empty))
+      page.videos.isEmpty() -> MobileSectionState.Failed(
+        if (YoutubeBotBlock.isBlocked()) context.getString(R.string.youtube_blocked_by_google)
+        else context.getString(R.string.player_panel_empty),
+      )
       else -> {
         youtubeFeedCacheStore.write(currentIds, page.videos)
         MobileSectionState.Success(
@@ -194,7 +201,10 @@ fun MobileHomeScreen(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        MobileSectionState.Failed(e.message.orEmpty().ifEmpty { context.getString(R.string.feed_footer_failed) })
+        MobileSectionState.Failed(
+          if (YoutubeBotBlock.isBlocked()) context.getString(R.string.youtube_blocked_by_google)
+          else e.message.orEmpty().ifEmpty { context.getString(R.string.feed_footer_failed) },
+        )
       }
       uiState.markLoaded(key)
       uiState.setState(key, state)
