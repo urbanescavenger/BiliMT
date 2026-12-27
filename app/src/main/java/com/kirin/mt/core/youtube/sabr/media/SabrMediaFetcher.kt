@@ -1855,7 +1855,7 @@ internal class SabrMediaFetcher(
     // 返回值也从「整包字节」变成「实读字节 + 耗时 + 是否早停」。
     // P11-315:请求段一进缓存就唤醒 loader;后继(margin)段继续在后台读,不再拖住出画。
     var requestedDelivered = false
-    val resp = fetchStreamData(req) { type, payload ->
+    val resp = fetchStreamData(req, parseState) { type, payload ->
       processPart(type, payload, discard, parseState)
       if (!requestedDelivered &&
         initializedFormats[req.formatItag]?.hasSegment(req.segment) == true
@@ -2081,35 +2081,48 @@ internal class SabrMediaFetcher(
    * init 请求(`req.segment <= 0`)以"本响应推来的第一个媒体段"为基准 —— 锚(P11-213/215)已经保证
    * 它落在播放头附近,所以第一个媒体段正是播放器要的那一段。
    */
-  private fun streamNeedSatisfied(req: SabrSegmentRequest): Boolean {
-    val f = initializedFormats[req.formatItag] ?: return false
-    val segs = f.downloadedSegments.keys
-    val want = if (req.segment <= 0L) segs.filter { it > 0L }.minOrNull() ?: return false else req.segment
-    val margin = marginFor(req)
-    // P11-315:早交付后 loader 会把请求段从 downloadedSegments 取走(remove → bufferedSegments)。
-    // 只查 downloaded 会让「请求段已到手」在交付瞬间变成 false,后台 drain 永远等不到早停,
-    // 被迫把整笔响应读完(白占带宽 + 下一笔请求被迫 join 到响应结束)。
-    fun have(seq: Long): Boolean =
-      f.downloadedSegments.containsKey(seq) || f.bufferedSegments.containsKey(seq)
-    return have(want) && (margin <= 0L || have(want + 1L))
-  }
-
-  /**
-   * P11-328:只判「请求段本身」是否到手(不含早停要求的后继段)。
-   * 用于「请求段到手后最多等后继段 5s」的计时起点;与 [streamNeedSatisfied] 共用同一 want 口径。
-   */
-  private fun streamRequestedSatisfied(req: SabrSegmentRequest): Boolean {
+  private fun streamNeedSatisfied(req: SabrSegmentRequest, state: ResponseParseState): Boolean {
     val f = initializedFormats[req.formatItag] ?: return false
     val want = if (req.segment <= 0L) {
       f.downloadedSegments.keys.filter { it > 0L }.minOrNull() ?: return false
     } else {
       req.segment
     }
-    return f.downloadedSegments.containsKey(want) || f.bufferedSegments.containsKey(want)
+    val margin = marginFor(req)
+    // ── P11-315 / P11-390:「请求段已到手」的口径 ───────────────────────────────────────────
+    // P11-315 加 `bufferedSegments` 是为了兜住「早交付后 loader 把段从 downloadedSegments 取走」
+    // (否则早停永远等不到,白读整笔响应)。但那是个**跨响应**的集合:它只说明「播放器以前取走过这一段」,
+    // 不说明**本笔响应**把它读全了 —— 于是出现 r2471 10:14:18 那种情况:302 seg339 在 rn=8 已经交付过、
+    // 进了 bufferedSegments;rn=9 再请求同一段(切档后的新 chunk),响应刚开头就被判「已到手」早停
+    // (实读 524603B / 声明 940209B),段没读全没有入库 ⇒ `no seg 339 itag 302 … [cached=[] buffered=[339]]`
+    // ⇒ 重试 ⇒ 缓冲见底 stall 整场重载。
+    // 新口径:请求段只认「本笔响应把它读全了」([ResponseParseState.completed])或仍在 downloaded 里;
+    // 后继段才允许用 bufferedSegments(那份数据确实已被播放器持有,不必再等)。
+    fun haveRequested(seq: Long): Boolean =
+      state.completed(req.formatItag, seq) || f.downloadedSegments.containsKey(seq)
+    fun haveSuccessor(seq: Long): Boolean =
+      haveRequested(seq) || f.bufferedSegments.containsKey(seq)
+    return haveRequested(want) && (margin <= 0L || haveSuccessor(want + 1L))
+  }
+
+  /**
+   * P11-328:只判「请求段本身」是否到手(不含早停要求的后继段)。
+   * 用于「请求段到手后最多等后继段 5s」的计时起点;与 [streamNeedSatisfied] 共用同一 want 口径。
+   */
+  private fun streamRequestedSatisfied(req: SabrSegmentRequest, state: ResponseParseState): Boolean {
+    val f = initializedFormats[req.formatItag] ?: return false
+    val want = if (req.segment <= 0L) {
+      f.downloadedSegments.keys.filter { it > 0L }.minOrNull() ?: return false
+    } else {
+      req.segment
+    }
+    // P11-390:同 [streamNeedSatisfied] —— 不看 bufferedSegments(那是别的响应留下的记号)。
+    return state.completed(req.formatItag, want) || f.downloadedSegments.containsKey(want)
   }
 
   private suspend fun fetchStreamData(
     req: SabrSegmentRequest,
+    state: ResponseParseState,
     onPart: (type: Int, payload: ByteArray) -> Unit,
   ): StreamResult {
     // P11-306:响应作用域的 pacing 计数(见字段注释);只记视频媒体请求,init/音频不参与。
@@ -2580,10 +2593,10 @@ internal class SabrMediaFetcher(
           // 单发 fetcher 只有一笔在途;1440p/2160p 的早停目标是「请求段+后继段」,后继段一慢
           // 就把唯一串行槽占死(真机 20:16:请求段 5MB 6s 到手,响应又等 7.26MB 后继段 32.6s,
           // 缓冲 18.4s→0 → stall)。请求段已到手且缓冲不厚时,到点直接早停,把槽让给下一笔。
-          if (requestedReadyAtMs == 0L && streamRequestedSatisfied(req)) {
+          if (requestedReadyAtMs == 0L && streamRequestedSatisfied(req, state)) {
             requestedReadyAtMs = SystemClock.elapsedRealtime()
           }
-          if (readBytes >= StreamStopMinBytes && streamNeedSatisfied(req)) {
+          if (readBytes >= StreamStopMinBytes && streamNeedSatisfied(req, state)) {
             earlyStop = true
             break
           }
@@ -2857,6 +2870,8 @@ internal class SabrMediaFetcher(
           return
         }
         fmt.downloadedSegments[seg.sequenceNumber] = seg
+        // P11-390:本笔响应读全并通过长度校验的段 —— 早停判据只认这个(或仍在下载表里的)。
+        state.markCompleted(seg.header.itag, seg.sequenceNumber)
         if (seg.header.isInitSeg) fmt.initSegment = seg
         // P11-306:本响应内该视频档实际到手的媒体时长(服务端 pacing 证据,见 PacingSample)。
         if (respPacingItag != 0 && !seg.header.isInitSeg && seg.header.itag == respPacingItag) {
@@ -3396,6 +3411,20 @@ internal class SabrTerminalException(message: String) : Exception(message)
 private class ResponseParseState {
   /** 正在处理的 partial 段(headerId → Segment,MEDIA 累积/MEDIA_END 收尾)。 */
   val partialSegments = mutableMapOf<Int, SabrSegment>()
+
+  /**
+   * P11-390:**本笔响应**里读全并通过长度校验的 (itag, seq)。早停判据用它替代跨响应的
+   * `bufferedSegments` —— 后者只说明「播放器以前取走过这一段」,不能证明本笔已读全。
+   * 打包成一个 Long(itag 在高 32 位)以避免每次分配 Pair。
+   */
+  private val completedSeqs = mutableSetOf<Long>()
+
+  fun markCompleted(itag: Int, seq: Long) {
+    completedSeqs.add((itag.toLong() shl 32) or (seq and 0xFFFF_FFFFL))
+  }
+
+  fun completed(itag: Int, seq: Long): Boolean =
+    completedSeqs.contains((itag.toLong() shl 32) or (seq and 0xFFFF_FFFFL))
 }
 
 /**

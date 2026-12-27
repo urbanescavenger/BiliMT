@@ -7270,3 +7270,51 @@ TV `PlayerScreen` 的续播点判据是
 - 23:26:30~35 出现 `zero-reply ... SSLHandshakeException / ProtocolException`,标注
   `[连续 3 笔,P11-388 判坏会话]`、`[连续 4 笔,...]` —— 那段是链路/TLS 真坏,不是会话问题;
   重建后 23:27:19 才发出新请求(45s),时间花在 resolve(坏网下 `/player` 反复失败)。
+
+## §89 P11-390(2026-12-27):早停把「播放器取走过」当成「本笔已读全」—— 半截段 → no seg → 卡顿重载
+
+### §89.1 现场(r2471,`logs_live_20261227_102121.log`,10:13~10:21,视频 `JlNNd_h1TDY`)
+
+```
+10:13:44  续播点: request=1784000 → effective=1784777 src=savedOrRequest     ← 续播正常
+10:14:10  BUFFERING pos=1797135 fmt=303(1080p)
+10:14:12  forced downgrade trigger(1080p→720p,runway=89ms)+ P11-386 让位
+10:14:15  fetch rn=8  itag=302 seg=339 REAL 940592B   ← 720p 同段落完整到手
+10:14:18  fetch rn=9  itag=302 seg=339 REAL 524603B  ← 同一段又被请求,声明 940209B,只读 524603B
+                                                     ← 早停理由却是「请求段本身已到手」
+10:14:18  cleanup dropped formats=[303]
+10:14:18  getNextSegment: no seg 339 itag 302 after attempt 1 (retry) [cached=[] buffered=[339]]
+10:14:19  stall detected, auto-retry #1 @pos=1797139ms buffered=76% → 整场重载(续播点正确)
+```
+
+### §89.2 机制
+
+`streamNeedSatisfied` / `streamRequestedSatisfied` 判「请求段到手」用的是
+
+```
+have(seq) = downloadedSegments.containsKey(seq) || bufferedSegments.containsKey(seq)
+```
+
+`bufferedSegments` 是 **`getSegment()` 在播放器取走某段时**写下的跨响应记号(存空 data 的段,
+供 `buildBufferedRanges` 锚定已缓冲范围)。P11-315 加它是为了兜住「早交付后 loader 已把段取走、
+`downloadedSegments` 里没有了」的情况 —— 那个场景**本笔响应确实读全了**。
+
+但对**另一次响应**里重新请求同一段(切档后新 chunk 会重请求同一位置),它就成了假证据:
+本笔只读到 524603B / 940209B 就被判「已到手」早停 → 段没读全、不入 `downloadedSegments`
+→ `getNextSegment` 拿不到 → `no seg` 重试 → 缓冲见底 → stall 整场重载。
+
+全量特征统计(389 份日志):`no seg … after attempt 1 (retry) [cached=…]` 共 162 次,
+其中 **`cached=[] buffered=[非空]` 135 次(83%)** 就是本 bug 的形状。
+
+### §89.3 改动
+
+- `ResponseParseState` 增加 `completedSeqs`(打包 itag|seq),在 `PART_MEDIA_END` **通过长度校验后**
+  记账 —— 即「本笔响应真的读全了这一段」。
+- 判据改为:
+  - 请求段:`state.completed(itag, seq) || downloadedSegments.containsKey(seq)`
+    (不再看 `bufferedSegments`;P11-315 的场景由 `state.completed` 覆盖,语义更准);
+  - 后继段:`请求段判据 || bufferedSegments.containsKey(seq)` —— 后继段若玩家已持有,确实不必再等。
+- `fetchStreamData` 多传一个 `state` 参数(它是响应作用域对象,本来就与这次读循环同生共死)。
+
+**预期**:同段重复请求时会把响应读完并入库,不再出现 `cached=[] buffered=[339]` 的 `no seg` 重试;
+代价是这类响应读得更全(多读几十~几百 KB),换来不卡顿。
