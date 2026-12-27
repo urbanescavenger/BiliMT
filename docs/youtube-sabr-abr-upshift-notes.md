@@ -7371,3 +7371,11 @@ botguard 拿不到会话数据,只能退到合成 visitorData;这一分钟里连
 
 **刻意没做**:不在区块加载入口直接返回失败 —— 该区块走频道 RSS(风控期间实测仍 200),
 「先试再说」永远比「直接报错」划算;提示只在结果为空/异常时替换文案。
+
+### §90.4 补充:会话数据拉取失败也要冷却
+
+`realSessionData` 只在**成功**时赋值,失败后每个 InnerTube 调用都会再走一遍 `sw.js_data` ——
+真机那 14 次正是「5 个频道各自 `/browse`」串出来的,每次都等读超时(8~15s),首页「热门」因此长时间转圈。
+故在 `ensureRealSessionData` 里加 60s 失败冷却(`sessionFetchFailAtMs`):冷却期内直接用
+浏览器 visitor / 合成 visitorData,成功后清零。与「sorry 检测」互补 —— sorry 是 IP 级确定证据,
+冷却兜的是没有 sorry 响应、只有超时的普通失败。

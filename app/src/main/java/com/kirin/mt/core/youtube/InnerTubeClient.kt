@@ -1,5 +1,6 @@
 package com.kirin.mt.core.youtube
 
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import java.io.ByteArrayOutputStream
@@ -54,6 +55,15 @@ class InnerTubeClient(
 
   /** 保证 sw.js_data 只 fetch 一次（铸 token 与 /player 并发调用时用同一真实 visitorData）。 */
   private val sessionMutex = Mutex()
+
+  /**
+   * P11-391:会话数据拉取**失败**的冷却起点(elapsedRealtime;0=无冷却)。
+   *
+   * `realSessionData` 只在成功时被赋值,失败后每个 InnerTube 调用都会重新走一遍 `sw.js_data`
+   * —— 真机 22:56 那 14 次就是 5 个频道 × 各自调用串出来的,每次都要等读超时(8~15s),
+   * 首页「热门」因此长时间转圈。失败后冷却 60s 内直接走浏览器 visitor / 合成 visitorData。
+   */
+  @Volatile private var sessionFetchFailAtMs = 0L
 
   /**
    * 发送一个 InnerTube JSON 请求。
@@ -858,9 +868,22 @@ class InnerTubeClient(
         }
         it.readVisitorData()
       }
-      // P11-391:刚被 Google 风控过 ⇒ 不再每次重试 sw.js_data(真机 22:56 那 15 秒全是这个),
-      // 直接用浏览器 visitor / 合成 visitorData,让上层尽快拿到「被风控」而不是「超时」。
-      val data = if (YoutubeBotBlock.isBlocked()) null else runCatching { fetchRealSessionData() }.getOrNull()
+      // P11-391:刚被 Google 风控过、或上一次拉会话数据刚失败过 ⇒ 不再每次重试 sw.js_data
+      // (真机 22:56 的 14 次全是这个),直接用浏览器 visitor / 合成 visitorData,
+      // 让上层尽快拿到结论而不是陪着等读超时。
+      val nowMs = SystemClock.elapsedRealtime()
+      val inFailCooldown = sessionFetchFailAtMs != 0L &&
+        nowMs - sessionFetchFailAtMs <= SessionFetchFailCooldownMs
+      val data = if (YoutubeBotBlock.isBlocked() || inFailCooldown) {
+        null
+      } else {
+        runCatching { fetchRealSessionData() }.getOrNull()
+      }
+      if (data == null && !YoutubeBotBlock.isBlocked() && !inFailCooldown) {
+        sessionFetchFailAtMs = SystemClock.elapsedRealtime()
+      } else if (data != null) {
+        sessionFetchFailAtMs = 0L
+      }
       // alpha.94:sw.js_data 失败时不再丢弃 browserVisitor——用真实浏览器会话的 visitorData 兜底缓存。
       // 否则 realSessionData 恒空 → 每次 InnerTube 请求都重跑慢的 ensureLoaded(WebView 引导,alpha.89
       // isOnYoutube 误杀 m.youtube.com 时烧 2×15s)+ 用合成 visitorData 打 /browse 被限流(feed 4s 预算
@@ -1072,6 +1095,9 @@ class InnerTubeClient(
   private companion object {
     const val Tag = "YtBotGuard"
     val JsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    /** P11-391:会话数据拉取失败后的冷却(ms)——冷却期内不再重试 sw.js_data,直接走回退身份。 */
+    const val SessionFetchFailCooldownMs = 60_000L
   }
 }
 
