@@ -7398,3 +7398,48 @@ botguard 拿不到会话数据,只能退到合成 visitorData;这一分钟里连
   不再先吃一次 sorry 302。
 - 仍待真机确认:在**被打标的出口**上 GAPIS 是否同样被 302。若同样被拦,那说明风控是按 IP 整体
   判定,代码侧到头了,只能换出口。
+
+## §91 P11-392(2026-12-28):「起播豁免」不该发给中途重载 —— 0.3s 缓冲升 1080p → 立即降回 → 重载
+
+### §91.1 现场(r2476,`logs_live_20261228_000029.log`,视频 `5DIwZSj5a9E`)
+
+```
+23:57:15  READY pos=907.8s(首次起播,720p)
+23:57:19  routeSeek target=76801            ← 用户主动拖回 76.8s
+23:57:19  buffered-range collapse artifact ignored (7s→0s, seek)
+23:57:22  upshift (cold-start ladder, reseed skipped): itag303(1080p)   ← 缓冲只有 0.3s
+23:57:28  switch source cleared 303;buffer-critical downgrade bufS=0s → 720p
+          + drain preempt on switch decision 302→303(在途 1MB 作废)
+23:57:34  stall detected, auto-retry #1 @pos=76801 → 整场重载
+---- 重载后同一形状再来一遍 ----
+23:57:52  READY pos=76.8s(480p, buf 4.8s)
+23:57:52  upshift (cold-start ladder): itag302(720p)
+23:57:56  BUFFERING;23:57:59 buffer-critical downgrade → 480p
+```
+
+### §91.2 机制
+
+`startupClimb` 的判据是「**本 ABR 实例**创建 < 30s 且目标 ≤1080p」——豁免 15s 缓冲地板。
+实例创建时间在**中途重载**时同样会重置(seek 后 stall、手动换档、会话重建都走 `loadRequest`),
+于是「播到一半重载」被当成「刚起播」,在 0.3~4.8s 缓冲上就往上爬一档:
+
+- 升上去立刻 `bufS=0` ⇒ buffer-critical 降回;
+- 降档会触发 P11-386 取消在途数据(1MB 白读),换档又要重拉新段;
+- 第一次直接演变成 8s stall 看门狗整场重载(20s 中断)。
+
+### §91.3 改动
+
+`startupClimb` 额外要求**播放头在开头**:`playbackPositionUs < STARTUP_CLIMB_MAX_POSITION_MS(30s)`。
+中途重载的播放头必然已过开头 ⇒ 走正常 15s 缓冲地板;缓冲填够自然放行(不是永久封锁)。
+真起播(0~30s)行为不变。
+
+### §91.4 历史校核(`Y:\download\bilitv\logs`,526 次 `cold-start ladder` 升档)
+
+| 升档时 | 次数 | 其中 20s 内降档 |
+|---|---|---|
+| 播放头 >30s(**被本改动拦住**) | 80 | 14(17.5%) |
+| 播放头 ≤30s(真起播,不受影响) | 109 | 4(3.7%) |
+| 缓冲 <15s | 56 | 26(46%) |
+
+即被拦住的 80 次里约 1/6 是「升上去马上被降回来」的纯抖动;其余 66 次只是把升档推迟到
+缓冲填到 15s(配合 P11-387 的 25s 续拉地板,通常几秒内到),不损失档位。

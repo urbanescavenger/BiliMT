@@ -1609,8 +1609,18 @@ class HeightAwareAdaptiveTrackSelection(
         // **豁免只给真起播首爬**:实例创建 [STARTUP_CLIMB_WINDOW_MS] 内且目标 ≤ [STARTUP_CLIMB_MAX_HEIGHT]
         // (1080p)。重载后的实例同样从头算,但重载后爬 4K 发生在 1~2 分钟后 ⇒ 必被本闸拦住,
         // 爬档改由「缓冲真的填起来」驱动(填够地板即放行,不是永久封锁)。
+        // ── P11-392(2026-12-28 真机):豁免只给**真起播**的首爬,不给「播到一半重载」──────────
+        // 实例创建时间在中途重载(seek 后 stall、手动换档、会话重建)时同样被重置,于是重载后
+        // 30s 内的爬档全部绕过 15s 地板。真机 `logs_live_20261228_000029.log`:
+        //   23:57:19 用户拖到 76.8s,bufS 归零;
+        //   23:57:22 `upshift (cold-start ladder): itag303(1080p)` —— 缓冲只有 0.3s;
+        //   23:57:28 bufS=0s ⇒ buffer-critical 降回 720p(+ P11-386 取消在途 302 数据);
+        //   23:57:34 stall ⇒ 整场重载。重载后 23:57:52 又同样在 4.8s 缓冲升 720p,再降回 480p。
+        // 判据:起播豁免额外要求**播放头在开头**(< [STARTUP_CLIMB_MAX_POSITION_MS])。
+        // 中途重载的播放头必然已过开头 ⇒ 走正常 15s 地板;缓冲填够自然放行,不是永久封锁。
         val startupClimb = nowMs - createdElapsedMs < STARTUP_CLIMB_WINDOW_MS &&
-          f.height <= STARTUP_CLIMB_MAX_HEIGHT
+          f.height <= STARTUP_CLIMB_MAX_HEIGHT &&
+          playbackPositionUs < STARTUP_CLIMB_MAX_POSITION_MS * 1000L
         // P11-222:地板按**本候选档**的往返算 —— 证据来自 fetcher 按 itag 记的往返(成功=下载耗时、
         // 失败=计满;`getLastRoundTripMs`)。未知(-1)⇒ 退回 15s 基础地板(不再像旧口径那样用
         // maxObserved 把它抬到 30s 上盖)。
@@ -2271,6 +2281,13 @@ class HeightAwareAdaptiveTrackSelection(
 
     /** P11-193:豁免窗口内允许免缓冲爬到的最高档。再往上(1440p/2160p)一律要缓冲地板。 */
     const val STARTUP_CLIMB_MAX_HEIGHT = 1080
+
+    /**
+     * P11-392:起播豁免还要求**播放头在开头**(ms)。中途重载(seek 后 stall / 手动换档 / 会话重建)
+     * 同样会重置实例创建时间,但播放头早已不在开头 —— 那种情况必须走 15s 缓冲地板。
+     * 真机 r2476 23:57:22 在 0.3s 缓冲上"冷启动爬档"升 1080p,随后立刻降回并整场重载。
+     */
+    const val STARTUP_CLIMB_MAX_POSITION_MS = 30_000L
     // P11-255:原 `TOP_TIER_SUSTAINED_PERMILLE = 1100L`(顶档升档 sustained ≥ 声明×1.1)已删 ——
     // 顶档升档不再另设依据,与其他档同一条底链。理由见 updateSelectedTrack 里 P11-255 的长注释与
     // docs/youtube-sabr-abr-upshift-notes.md §55。
