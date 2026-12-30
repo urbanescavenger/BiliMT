@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-29T02:32:17+00:00",
+  "updated": "2026-12-30T00:53:14+00:00",
   "manifest": "/home/runner/work/BiliMT/BiliMT/tools/tvbox/sources.toml",
   "probe_state": "present",
   "upstreams": [
@@ -18,33 +18,32 @@
       "url": "https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json",
       "kind": "config",
       "ok": true,
-      "bytes": 583056,
-      "sha256": "76ebe0b164ce",
-      "items": 1461,
-      "added": 1401,
-      "adult_removed": 25
+      "bytes": 550385,
+      "sha256": "c7cb23681a44",
+      "items": 1380,
+      "added": 1342,
+      "adult_removed": 24
     },
     {
       "name": "fswws",
       "url": "https://cdn.jsdelivr.net/gh/fswws/tvbox-source@main/tvbox.json",
       "kind": "config",
       "ok": true,
-      "bytes": 10350,
-      "sha256": "fba6dfba3f41",
-      "items": 25,
-      "added": 25
+      "bytes": 10911,
+      "sha256": "f16353b04306",
+      "items": 26,
+      "added": 26
     }
   ],
   "totals": {
-    "sites": 1586,
-    "parses": 200,
-    "blacklisted_removed": 2,
-    "adult_removed": 25,
-    "healthy": 5,
+    "sites": 1528,
+    "parses": 186,
+    "blacklisted_removed": 3,
+    "adult_removed": 24,
+    "healthy": 6,
     "recommended_fallback": false
   },
   "adult_filtered_sample": [
-    "[137ms|zy] 🍊杏吧",
     "[137ms|zy] 🍊色逼",
     "apilj辣椒资源",
     "辣椒 | 采集",
