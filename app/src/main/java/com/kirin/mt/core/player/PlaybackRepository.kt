@@ -6,6 +6,7 @@ import com.kirin.mt.core.auth.WbiSigner
 import com.kirin.mt.core.model.SourceHongguo
 import com.kirin.mt.core.network.BiliApiClient
 import com.kirin.mt.core.network.BiliApiEndpoints
+import com.kirin.mt.core.network.BiliNetworkException
 import com.kirin.mt.core.network.HongguoAppRepository
 import com.kirin.mt.core.network.HongguoResolve
 import com.kirin.mt.core.network.BiliNumberParser
@@ -24,6 +25,7 @@ import com.kirin.mt.core.storage.SessionStore
 import com.kirin.mt.core.youtube.YoutubePlaybackResolver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -523,14 +525,66 @@ class PlaybackRepository(
     val expiresAt: Long,
   )
 
+  /**
+   * P11-395:view 按真实 Web 客户端的身份发——WBI 签名 + dm_img 指纹参数 + buvid3/buvid4 cookie +
+   * 完整浏览器头。原来这里是一条"零 cookie、无签名"的裸请求:干净出口能过,一旦出口 IP 处于
+   * B站 Web 风控(2027-01-01 酒店 Wi-Fi 实测:同网络浏览器页面能开、App 裸请求 412)就会被拦。
+   * 带登录态时仍只附 SESSDATA(对齐 BV),不额外塞 DedeUserID 等字段。
+   * 命中 412 时退避 1.5s 再试一次(风控窗口通常几秒到 20s,一次短重试能覆盖瞬时抖动)。
+   */
+  private suspend fun fetchVideoView(
+    bvid: String,
+    sessData: String?,
+  ): JsonObject {
+    val params = mutableMapOf(
+      "bvid" to bvid,
+      // 与 space 接口同款指纹参数(web 客户端每次请求都带;space 主路径已验证这套值可用)。
+      "dm_img_list" to "[]",
+      "dm_img_str" to ViewDmImgStr,
+      "dm_cover_img_str" to ViewDmImgStr,
+    )
+    val keys = runCatching { wbiKeyRepository.ensureKeys(sessData) }.getOrNull()
+    val signedParams = if (keys != null) {
+      wbiSigner.sign(params, keys.imgKey, keys.subKey)
+    } else {
+      params
+    }
+    val (buvid3, buvid4) = runCatching {
+      SpaceHttpSupport.ensureBuvidCookies(sessionStore, apiClient)
+    }.getOrDefault(null to null)
+    val session = sessionStore.session.first()
+    val headers = BiliPlaybackHeaders(
+      sessData = sessData,
+      biliJct = session.biliJct,
+      mid = session.mid,
+      referer = "https://www.bilibili.com/video/$bvid",
+      origin = "https://www.bilibili.com",
+      buvid3 = buvid3,
+      buvid4 = buvid4,
+      webApi = true,
+    ).asMap()
+    var attempt = 0
+    while (true) {
+      try {
+        return apiClient.getJsonWithHeaders(
+          url = BiliApiEndpoints.View,
+          params = signedParams,
+          headers = headers,
+        ).rootObject()
+      } catch (error: BiliNetworkException) {
+        // 只对 412(风控页)做一次短退避;其它状态码/网络错误直接上抛。
+        if (error.statusCode != 412 || attempt >= 1) throw error
+        attempt += 1
+        delay(1_500L)
+      }
+    }
+  }
+
   suspend fun resolveCid(bvid: String): Long {
     if (bvid.isBlank()) {
       return 0L
     }
-    val root = apiClient.getJson(
-      url = BiliApiEndpoints.View,
-      params = mapOf("bvid" to bvid),
-    ).rootObject()
+    val root = fetchVideoView(bvid = bvid, sessData = null)
     root.requireBiliCodeOk("view")
     val data = root.obj("data") ?: return 0L
     return data.long("cid").takeIf { it > 0L }
@@ -546,11 +600,7 @@ class PlaybackRepository(
     }
 
     val sessData = sessionStore.sessData.first()
-    val root = apiClient.getJson(
-      url = BiliApiEndpoints.View,
-      params = mapOf("bvid" to request.bvid),
-      sessData = sessData,
-    ).rootObject()
+    val root = fetchVideoView(bvid = request.bvid, sessData = sessData)
     root.requireBiliCodeOk("view metadata")
 
     val data = root.obj("data") ?: JsonObject(emptyMap())
@@ -1114,6 +1164,8 @@ class PlaybackRepository(
     val PgcSuccessResults = setOf("suee", "success")
     const val PlaybackLogTag = "BiliMT:Playback"
     const val PlaybackCacheTtlMs = 90_000L
+    /** Web 客户端请求 /x/web-interface/view 时携带的 dm_img 指纹参数(与 space 接口同款)。 */
+    const val ViewDmImgStr = "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ"
   }
 }
 

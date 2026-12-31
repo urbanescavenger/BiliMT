@@ -139,3 +139,20 @@ P11-393 改动:`createApiClient()` 增加非 2xx 记账拦截器(`BiliMT:BiliApi
 方法 + host + path + status + `sess=` + body 前 160 字,不含 Cookie/query);移动端
 `loadRequest` 失败补 `loadRequest failed bvid/cid: message` 带栈。复现后即可确定 412
 落在 `view` 还是 `playurl`,再决定是按 §5 的"节奏型风控"加退避,还是按 §6 补 buvid/签名维度。
+
+### 7.1 P11-395:view 按 Web 客户端身份发
+
+同一酒店 Wi-Fi 下(01-01 凌晨)浏览器打开 B站 页面/官方 App 正常,而我们 App 的 `view` 412。
+差别在请求身份:原来的 `x/web-interface/view` 是一条**零 cookie、无 WBI、无 dm_img** 的裸请求。
+
+改动(`PlaybackRepository.fetchVideoView`):
+
+- 参数补 `dm_img_list/dm_img_str/dm_cover_img_str`(与 space 主路径同款、已验证可用);
+- WBI 签名(取 key 失败退回原样);
+- cookie 附 `buvid3/buvid4`(`SpaceHttpSupport.ensureBuvidCookies`);带登录态时仍只附
+  `SESSDATA`(对齐 BV,不塞 DedeUserID);
+- `BiliPlaybackHeaders` 新增 `buvid3/buvid4/webApi` 开关,`webApi=true` 才补
+  `Accept/Accept-Language/sec-ch-ua/Sec-Fetch-*`(取流 CDN 不受影响);
+- 命中 412 退避 1.5s 重试一次(覆盖瞬时限流窗口)。
+
+评论接口(`x/v2/reply`)目前仍是裸 `SESSDATA`,若同样 412 可按本节的同一套身份补齐。
