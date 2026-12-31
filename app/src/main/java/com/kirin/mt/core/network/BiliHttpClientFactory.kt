@@ -1,13 +1,22 @@
 package com.kirin.mt.core.network
 
 import android.util.Log
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.brotli.BrotliInterceptor
 
 class BiliHttpClientFactory {
   fun createApiClient(): OkHttpClient {
     return baseBuilder()
+      // P11-394:真机 412 现场需要区分"直连还是走了代理、连的是哪个 IP"。
+      // ApiConnectListener 只在新建连接时打一行(连接池复用不打),开销可忽略。
+      .eventListener(apiConnectListener)
       // P11-393:非 2xx 的 B站响应此前完全不可见(BiliApiClient 没有任何日志),真机点视频
       // 失败时 UI 只显示 "Bilibili request failed with status 412",日志里查不到是哪个接口。
       // 这里统一记账:方法 + host + path + 状态码 + body 前 160 字(不含 Cookie/query,避免泄密)。
@@ -24,7 +33,7 @@ class BiliHttpClientFactory {
             Log.w(
               ApiLogTag,
               "${req.method} ${req.url.host}${req.url.encodedPath} -> http=${response.code} " +
-                "sess=$hasSess body=${peek.take(160)}",
+                "sess=$hasSess sysProxy=${describeSystemProxy(req.url)} body=${peek.take(160)}",
             )
           }
         }
@@ -118,8 +127,32 @@ class BiliHttpClientFactory {
       .callTimeout(NetworkTimeoutSeconds, TimeUnit.SECONDS)
   }
 
+  private val apiConnectListener = object : EventListener() {
+    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+      Log.i(
+        ApiLogTag,
+        "connect ${call.request().url.host} -> " +
+          "${inetSocketAddress.hostString}:${inetSocketAddress.port} proxy=${describeProxy(proxy)}",
+      )
+    }
+  }
+
   private companion object {
     const val ApiLogTag = "BiliMT:BiliApi"
+
+    fun describeProxy(proxy: Proxy): String =
+      if (proxy.type() == Proxy.Type.DIRECT) "direct" else "${proxy.type()}@${proxy.address()}"
+
+    /** 请求失败时当前系统代理状态(覆盖连接池复用、connectStart 未触发的情况)。 */
+    fun describeSystemProxy(url: HttpUrl): String = runCatching {
+      val selected = ProxySelector.getDefault()?.select(url.toUri()).orEmpty()
+      if (selected.isEmpty() || selected.all { it.type() == Proxy.Type.DIRECT }) {
+        "direct"
+      } else {
+        selected.joinToString(",") { describeProxy(it) }
+      }
+    }.getOrDefault("?")
+
     /** 非 2xx 时 peek 的 body 上限(字节),只看前缀判断是 JSON 错误还是 HTML 风控页。 */
     const val PeekBodyBytes = 512L
     const val NetworkTimeoutSeconds = 15L

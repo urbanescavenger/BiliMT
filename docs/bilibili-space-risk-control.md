@@ -110,6 +110,24 @@
   请求"整体被风控(动态流阈值不同);同一 Wi-Fi 下"先切移动再切回"即可恢复,`release` 从未切网
   ⇒ 一直 412,说明卡的是本机首次建连时的那套网络状态(系统代理/连接池/DNS),不是持续 IP 封禁。
 
+**P11-393 上线后真机复现(dev.r2480,01-01 00:10:14,Wi-Fi)**
+
+```
+W BiliMT:BiliApi: GET api.bilibili.com/x/web-interface/view -> http=412 sess=false
+  body=<!DOCTYPE html> <html lang="zh-cn"> <head> <meta http-equiv="Access-Control-Allow-Origin" ...
+W BiliMT:MobilePlayer: loadRequest failed bvid=BV1xe21z6Ewo cid=0: Bilibili request failed with status 412
+```
+
+- 卡在 **`x/web-interface/view`**(取简介/元数据与 cid),不是 `playurl`,更不是 CDN;body 是 B站风控 HTML。
+- 这次 `sess=false`(debug 包未登录也能复现),说明**匿名 view 也 412**,不是账号/登录态触发。
+- 同一时刻本机(同一家庭网络)用**同样的桌面 UA + Referer、不带 cookie**请求同一 URL:
+  IPv4 `223.111.252.67` 与 IPv6 `2409:8c20:5624::57` 都是 `HTTP 200 / code=0` ⇒ **家庭出口 IP 没有被 B站封**。
+- 同进程 3 秒前 `api warmup ok: 168ms`(`x/frontend/finger/spi`)成功 ⇒ 同一 host 的可达性正常,
+  是 `view` 这类接口的风控阈值不同。
+- 00:10 同一份日志里 YouTube 走的是 `proxy=HTTP @ 127.0.0.1:10808`(系统代理开着,且 sw.js_data 200),
+  而手机流量下没有这个系统代理、播放正常 ⇒ 最可能是**手机 Wi-Fi 流量经系统代理节点出去**,该节点
+  出口 IP 被 B站风控(动态/buvid 等宽容接口能过,view/playurl 不行)。
+
 失败不可见的原因(本次改动修掉):
 
 1. `BiliApiClient` 全类没有日志,`BiliNetworkException` 只把
