@@ -92,3 +92,28 @@
   若后续兜底接口也被限流,再评估给主接口补 buvid3/buvid4(已有 `SpaceHttpSupport.ensureBuvidCookies`)。
 - **其余已知维度**:WBI 签名必须正确、UA 用常见浏览器值、`dm_img_list/dm_img_str/dm_cover_img_str`
   不能是异常值、控制翻页频率、避免机房 IP。
+
+## 7. 2026-12-31:点视频"都报 412"——先补可观测性(P11-393)
+
+真机 `logs_live_20261231_235801.log`(4.0.2-alpha.3,SM-S9480,23:18:03~23:58:01):
+
+- 23:29:37 / 23:57:06 `BV1hNUfz9Ewz`、23:57:50 `BV1VT2tzNEcR` 三次点播,日志里都只有
+  `MobilePlayer: loadRequest ... cid=0`,之后**没有任何 B站请求、状态码或异常日志**。
+- 同时段 23:57:33 `BiliDynamicFeed: dynamic feed items=21` 正常 ⇒ 账号/`SESSDATA` 有效;
+  本机直连 (无登录) 请求同一 BVID 的 `x/web-interface/view` 返回 `HTTP 200 / code=0` ⇒ 不是 B站全站 412。
+- 用户关掉系统代理后仍报 412;随后实测**同一账号切手机流量即可正常播放** ⇒ 账号/`SESSDATA`
+  没问题,问题在**家庭宽带出口 IP** 被 B站风控(与同一时段 Google 对该 IP 回 sorry 验证页吻合)。
+  注意本机(同一家庭网络)匿名请求 view 接口仍是 200 ⇒ 更像"被标记 IP + 登录态请求"组合触发,
+  而不是该 IP 对所有请求一律拦截;具体落在 `view` 还是 `playurl` 待下面的日志确认。
+
+失败不可见的原因(本次改动修掉):
+
+1. `BiliApiClient` 全类没有日志,`BiliNetworkException` 只把
+   `Bilibili request failed with status 412` 抛给上层;
+2. `MobilePlayerScreen.loadRequest` 的 `catch` 只把 `error.message` 写进 `Failed` 状态,不落日志;
+3. 因此"UI 显示 412、日志一片空白"。
+
+P11-393 改动:`createApiClient()` 增加非 2xx 记账拦截器(`BiliMT:BiliApi`,
+方法 + host + path + status + `sess=` + body 前 160 字,不含 Cookie/query);移动端
+`loadRequest` 失败补 `loadRequest failed bvid/cid: message` 带栈。复现后即可确定 412
+落在 `view` 还是 `playurl`,再决定是按 §5 的"节奏型风控"加退避,还是按 §6 补 buvid/签名维度。

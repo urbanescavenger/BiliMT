@@ -1294,6 +1294,12 @@ fun MobilePlayerScreen(
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
+      // P11-393:失败此前只写 UI 不落日志(2026-12-31 真机"点视频 412"时日志只有 loadRequest)。
+      Log.w(
+        MobilePlayerLogTag,
+        "loadRequest failed bvid=${request.bvid} cid=${request.cid}: ${error.message}",
+        error,
+      )
       // 2026-12-14:bot 闸不是"解码失败",不要把上游英文异常原样丢给用户。
       playerState = MobilePlayerState.Failed(
         if (error is YoutubePlaybackBlockedException) {

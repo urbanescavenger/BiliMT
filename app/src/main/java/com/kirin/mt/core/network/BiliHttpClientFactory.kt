@@ -1,5 +1,6 @@
 package com.kirin.mt.core.network
 
+import android.util.Log
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.brotli.BrotliInterceptor
@@ -7,6 +8,28 @@ import okhttp3.brotli.BrotliInterceptor
 class BiliHttpClientFactory {
   fun createApiClient(): OkHttpClient {
     return baseBuilder()
+      // P11-393:非 2xx 的 B站响应此前完全不可见(BiliApiClient 没有任何日志),真机点视频
+      // 失败时 UI 只显示 "Bilibili request failed with status 412",日志里查不到是哪个接口。
+      // 这里统一记账:方法 + host + path + 状态码 + body 前 160 字(不含 Cookie/query,避免泄密)。
+      // 放在 Brotli 外层(先 add = 最外层),peek 到的是解压后的 body。
+      .addInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        if (!response.isSuccessful) {
+          runCatching {
+            val req = response.request
+            val peek = response.peekBody(PeekBodyBytes).string()
+              .replace('\n', ' ')
+              .replace('\r', ' ')
+            val hasSess = req.header("Cookie")?.contains("SESSDATA=") == true
+            Log.w(
+              ApiLogTag,
+              "${req.method} ${req.url.host}${req.url.encodedPath} -> http=${response.code} " +
+                "sess=$hasSess body=${peek.take(160)}",
+            )
+          }
+        }
+        response
+      }
       .addInterceptor(BrotliInterceptor)
       .addInterceptor { chain ->
         val request = chain.request()
@@ -96,6 +119,9 @@ class BiliHttpClientFactory {
   }
 
   private companion object {
+    const val ApiLogTag = "BiliMT:BiliApi"
+    /** 非 2xx 时 peek 的 body 上限(字节),只看前缀判断是 JSON 错误还是 HTML 风控页。 */
+    const val PeekBodyBytes = 512L
     const val NetworkTimeoutSeconds = 15L
     /** YouTube 单个路由的建连+TLS 握手上限;必须明显小于 [NetworkTimeoutSeconds],留出换地址的余量。 */
     const val YoutubeConnectTimeoutSeconds = 5L
